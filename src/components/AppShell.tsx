@@ -18,6 +18,8 @@ const MAIN_NAV = [
   { to: '/templates', label: 'Templates', icon: LibraryBig },
   { to: '/history', label: 'Sent history', icon: History },
 ];
+/** Senders manage their own accounts here; admins use Administration → Sender accounts instead. */
+const SENDER_NAV = [{ to: '/senders', label: 'Sender accounts', icon: KeyRound }];
 const ADMIN_NAV = [
   { to: '/admin/users', label: 'Users', icon: Users },
   { to: '/admin/senders', label: 'Sender accounts', icon: KeyRound },
@@ -77,7 +79,7 @@ export function AppShell() {
           </div>
         </div>
         <nav className="flex flex-1 flex-col gap-0.5 px-3">
-          {MAIN_NAV.map(n => <NavItem key={n.to} {...n} />)}
+          {(isAdmin ? MAIN_NAV : [...MAIN_NAV, ...SENDER_NAV]).map(n => <NavItem key={n.to} {...n} />)}
           {isAdmin && (
             <>
               <div className="mb-1 mt-6 px-3 text-[10.5px] font-semibold uppercase tracking-[0.16em] text-sidebar-muted">Administration</div>
@@ -126,7 +128,7 @@ export function AppShell() {
             <DropdownMenuContent align="end" className="w-60">
               <DropdownMenuLabel className="truncate text-xs font-normal text-muted-foreground">{user?.email}</DropdownMenuLabel>
               <DropdownMenuSeparator />
-              {MAIN_NAV.map(({ to, label, icon: Icon }) => (
+              {(isAdmin ? MAIN_NAV : [...MAIN_NAV, ...SENDER_NAV]).map(({ to, label, icon: Icon }) => (
                 <DropdownMenuItem key={to} onSelect={() => navigate(to)}><Icon /> {label}</DropdownMenuItem>
               ))}
               {isAdmin && (

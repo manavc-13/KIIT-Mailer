@@ -38,8 +38,18 @@ async function grantsFor(userIds: string[]): Promise<Map<string, string[]>> {
   return map;
 }
 
-function toAdminUser(u: UserRow, senderAccountIds: string[]): AdminUser {
-  return { ...toPublicUser(u), senderAccountIds };
+/** Sender accounts each user added themselves (they can always send from these). */
+async function ownedFor(userIds: string[]): Promise<Map<string, string[]>> {
+  const map = new Map<string, string[]>();
+  if (!userIds.length) return map;
+  const rows = await db.select({ id: schema.senderAccounts.id, createdBy: schema.senderAccounts.createdBy })
+    .from(schema.senderAccounts).where(inArray(schema.senderAccounts.createdBy, userIds));
+  for (const s of rows) if (s.createdBy) map.set(s.createdBy, [...(map.get(s.createdBy) ?? []), s.id]);
+  return map;
+}
+
+function toAdminUser(u: UserRow, senderAccountIds: string[], ownedSenderAccountIds: string[]): AdminUser {
+  return { ...toPublicUser(u), senderAccountIds, ownedSenderAccountIds };
 }
 
 async function loadUser(id: string): Promise<UserRow> {
@@ -51,7 +61,8 @@ async function loadUser(id: string): Promise<UserRow> {
 
 async function adminUser(id: string): Promise<AdminUser> {
   const u = await loadUser(id);
-  return toAdminUser(u, (await grantsFor([u.id])).get(u.id) ?? []);
+  const [grants, owned] = await Promise.all([grantsFor([u.id]), ownedFor([u.id])]);
+  return toAdminUser(u, grants.get(u.id) ?? [], owned.get(u.id) ?? []);
 }
 
 /** De-duplicates the ids and confirms each sender account exists. */
@@ -73,8 +84,9 @@ const r = new Hono<AppEnv>();
 
 r.get('/', async (c) => {
   const rows = await db.select().from(schema.users).orderBy(asc(schema.users.name));
-  const grants = await grantsFor(rows.map(u => u.id));
-  return c.json<{ users: AdminUser[] }>({ users: rows.map(u => toAdminUser(u, grants.get(u.id) ?? [])) });
+  const ids = rows.map(u => u.id);
+  const [grants, owned] = await Promise.all([grantsFor(ids), ownedFor(ids)]);
+  return c.json<{ users: AdminUser[] }>({ users: rows.map(u => toAdminUser(u, grants.get(u.id) ?? [], owned.get(u.id) ?? [])) });
 });
 
 r.post('/', async (c) => {
@@ -107,7 +119,7 @@ r.post('/', async (c) => {
     targetType: 'user', targetId: created.id,
     meta: { email: created.email, name: created.name, role: created.role, senderAccountIds: senderIds },
   });
-  return c.json<{ user: AdminUser; tempPassword: string }>({ user: toAdminUser(created, senderIds), tempPassword: temp }, 201);
+  return c.json<{ user: AdminUser; tempPassword: string }>({ user: toAdminUser(created, senderIds, []), tempPassword: temp }, 201);
 });
 
 r.patch('/:id', async (c) => {

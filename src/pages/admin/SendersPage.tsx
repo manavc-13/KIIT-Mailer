@@ -1,10 +1,15 @@
-// Admin: sender accounts. Each is a @kiit.ac.in Google Workspace mailbox used via
-// a Google App Password. The password is tested against Gmail before it is saved,
-// stored encrypted on the server, and never shown again (only "••••" + last 4).
+// Sender accounts. Each is a @kiit.ac.in Google Workspace mailbox used via a Google App
+// Password. The password is tested against Gmail before it is saved, stored encrypted on the
+// server, and never shown again (only "••••" + last 4).
+//
+// One page, two scopes:
+//   'admin' (/admin/senders): every account; who added it and who it is allotted to; enable/disable.
+//   'mine'  (/senders):       accounts the signed-in sender added (editable) plus accounts an
+//                             administrator allotted to them (read-only).
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  AlertTriangle, CheckCircle2, ExternalLink, KeyRound, Loader2, Mail, Pencil, Plus, RefreshCw, Users, XCircle,
+  AlertTriangle, CheckCircle2, ExternalLink, KeyRound, Loader2, Lock, Mail, Pencil, Plus, RefreshCw, UserRound, Users, XCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { PageHeader, PageBody } from '@/components/AppShell';
@@ -23,12 +28,18 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { EmptyState, Pill } from '@/admin/components';
-import { ADMIN_SENDERS_KEY, useAdminSenders, useAdminUsers } from '@/admin/queries';
+import { ADMIN_SENDERS_KEY, MANAGED_SENDERS_KEY, useAdminSenders, useAdminUsers, useManagedSenders } from '@/admin/queries';
+import { useAuth } from '@/lib/auth';
 import { formatDateTime, relativeTime } from '@/admin/format';
 import { themeLabel, themeOptions } from '@/admin/themes';
 import type {
-  AdminUser, CreateSenderRequest, SenderAccountAdmin, ThemeId, UpdateSenderRequest,
+  AdminUser, CreateSenderRequest, ManagedSenderAccount, SenderAccountAdmin, ThemeId, UpdateSenderRequest,
 } from '../../../shared/types';
+
+export type SendersScope = 'admin' | 'mine';
+const API_BASE: Record<SendersScope, string> = { admin: '/admin/senders', mine: '/senders' };
+const LIST_KEY: Record<SendersScope, readonly string[]> = { admin: ADMIN_SENDERS_KEY, mine: MANAGED_SENDERS_KEY };
+const isAdminView = (s: ManagedSenderAccount): s is SenderAccountAdmin => 'userIds' in s;
 
 const KIIT_SUFFIX = '@kiit.ac.in';
 const cleanAppPassword = (v: string) => v.replace(/\s+/g, '');
@@ -96,13 +107,13 @@ function AppPasswordHelp() {
 type TestState = { status: 'idle' } | { status: 'testing' } | { status: 'ok'; key: string } | { status: 'error'; key: string; error: string };
 
 /** "Test connection" button + result line. Reports success for an (email, password) key. */
-function useConnectionTest() {
+function useConnectionTest(scope: SendersScope) {
   const [state, setState] = useState<TestState>({ status: 'idle' });
   async function run(email: string, appPassword: string) {
     const key = `${email.trim().toLowerCase()}|${cleanAppPassword(appPassword)}`;
     setState({ status: 'testing' });
     try {
-      const res = await api.post<{ ok: boolean; error?: string }>('/admin/senders/test-credentials', { email: email.trim(), appPassword });
+      const res = await api.post<{ ok: boolean; error?: string }>(`${API_BASE[scope]}/test-credentials`, { email: email.trim(), appPassword });
       setState(res.ok ? { status: 'ok', key } : { status: 'error', key, error: res.error || 'The connection test failed.' });
     } catch (err) {
       setState({ status: 'error', key, error: errorMessage(err) });
@@ -131,7 +142,7 @@ function TestResult({ state, stale }: { state: TestState; stale: boolean }) {
 
 // ------------------------------------------------------------------ add dialog
 
-function AddSenderDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+function AddSenderDialog({ scope, open, onOpenChange }: { scope: SendersScope; open: boolean; onOpenChange: (o: boolean) => void }) {
   const qc = useQueryClient();
   const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -140,7 +151,7 @@ function AddSenderDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
   const [dailyLimit, setDailyLimit] = useState('2000');
   const [theme, setTheme] = useState<ThemeId>('heritage');
   const [error, setError] = useState<string | null>(null);
-  const test = useConnectionTest();
+  const test = useConnectionTest(scope);
 
   const emailOk = email.trim().toLowerCase().endsWith(KIIT_SUFFIX) && /^\S+@\S+$/.test(email.trim());
   const pwOk = appPasswordShapeOk(appPassword);
@@ -159,11 +170,14 @@ function AddSenderDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
   };
 
   const create = useMutation({
-    mutationFn: (req: CreateSenderRequest) => api.post<{ sender: SenderAccountAdmin }>('/admin/senders', req),
+    mutationFn: (req: CreateSenderRequest) => api.post<{ sender: ManagedSenderAccount }>(API_BASE[scope], req),
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ADMIN_SENDERS_KEY });
-      qc.invalidateQueries({ queryKey: ['senders'] });
-      toast.success(`${res.sender.displayName} was added and verified. Allot it to users on the Users page.`);
+      qc.invalidateQueries({ queryKey: ['senders'] }); // prefix: Compose's From list and the "mine" list
+      qc.invalidateQueries({ queryKey: ['admin', 'users'] });
+      toast.success(scope === 'admin'
+        ? `${res.sender.displayName} was added and verified. Allot it to users on the Users page.`
+        : `${res.sender.displayName} was added and verified. It is now in your From list in Compose.`);
       close();
     },
     onError: (err) => setError(errorMessage(err)),
@@ -189,7 +203,7 @@ function AddSenderDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
           <DialogHeader>
             <DialogTitle className="font-serif text-xl">Add a sender account</DialogTitle>
             <DialogDescription>
-              Connect a @kiit.ac.in mailbox. The App Password is checked with Gmail, then stored encrypted on the server. Nobody, including administrators, can view it afterwards.
+              Connect a @kiit.ac.in mailbox you have access to. The App Password is checked with Gmail, then stored encrypted on the server. Nobody, including administrators, can view it afterwards.
             </DialogDescription>
           </DialogHeader>
           {error && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{error}</p>}
@@ -249,7 +263,7 @@ function AddSenderDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
 
 // ------------------------------------------------------------------ edit dialog
 
-function EditSenderDialog({ sender, onClose }: { sender: SenderAccountAdmin; onClose: () => void }) {
+function EditSenderDialog({ scope, sender, onClose }: { scope: SendersScope; sender: ManagedSenderAccount; onClose: () => void }) {
   const qc = useQueryClient();
   const [displayName, setDisplayName] = useState(sender.displayName);
   const [replyTo, setReplyTo] = useState(sender.replyTo ?? '');
@@ -261,7 +275,7 @@ function EditSenderDialog({ sender, onClose }: { sender: SenderAccountAdmin; onC
   // Stable initial values for the editor (it owns the document while open).
   const [initialSig] = useState(() => ({ doc: sender.signatureDoc ?? null, html: sender.signatureHtml ?? '' }));
   const [error, setError] = useState<string | null>(null);
-  const test = useConnectionTest();
+  const test = useConnectionTest(scope);
 
   const rotating = newPassword.trim().length > 0;
   const rotationPassed = test.passedFor(sender.email, newPassword);
@@ -269,7 +283,7 @@ function EditSenderDialog({ sender, onClose }: { sender: SenderAccountAdmin; onC
     && test.state.key !== `${sender.email}|${cleanAppPassword(newPassword)}`;
 
   const save = useMutation({
-    mutationFn: (req: UpdateSenderRequest) => api.patch<{ sender: SenderAccountAdmin }>(`/admin/senders/${sender.id}`, req),
+    mutationFn: (req: UpdateSenderRequest) => api.patch<{ sender: ManagedSenderAccount }>(`${API_BASE[scope]}/${sender.id}`, req),
     onSuccess: (res, req) => {
       qc.invalidateQueries({ queryKey: ADMIN_SENDERS_KEY });
       qc.invalidateQueries({ queryKey: ['senders'] }); // prefix: includes ['senders', 'mine'] (Compose's From list)
@@ -294,7 +308,7 @@ function EditSenderDialog({ sender, onClose }: { sender: SenderAccountAdmin; onC
     if ((replyTo.trim() || null) !== sender.replyTo) req.replyTo = replyTo.trim() || null;
     if (limit !== sender.dailyLimit) req.dailyLimit = limit;
     if (theme !== sender.defaultTheme) req.defaultTheme = theme;
-    if (enabled === sender.disabled) req.disabled = !enabled;
+    if (scope === 'admin' && enabled === sender.disabled) req.disabled = !enabled;
     if (rotating) req.appPassword = newPassword;
     if (signature) {
       const empty = !signature.html.replace(/<[^>]*>|&nbsp;|\s/g, '');
@@ -335,15 +349,21 @@ function EditSenderDialog({ sender, onClose }: { sender: SenderAccountAdmin; onC
               <Field id="es-theme" label="Default theme" hint="Applied when someone picks this account in Compose.">
                 <ThemeSelect id="es-theme" value={theme} onChange={setTheme} />
               </Field>
-              <div className="flex items-start justify-between gap-4 rounded-md border bg-card p-4 sm:col-span-2">
-                <div>
-                  <Label htmlFor="es-enabled" className="text-sm font-medium">Account enabled</Label>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    A disabled account disappears from everyone’s From list and cannot send. Allotments are kept.
-                  </p>
+              {scope === 'admin' ? (
+                <div className="flex items-start justify-between gap-4 rounded-md border bg-card p-4 sm:col-span-2">
+                  <div>
+                    <Label htmlFor="es-enabled" className="text-sm font-medium">Account enabled</Label>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      A disabled account disappears from everyone’s From list and cannot send. Allotments are kept.
+                    </p>
+                  </div>
+                  <Switch id="es-enabled" checked={enabled} onCheckedChange={setEnabled} />
                 </div>
-                <Switch id="es-enabled" checked={enabled} onCheckedChange={setEnabled} />
-              </div>
+              ) : sender.disabled ? (
+                <p className="rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground sm:col-span-2">
+                  An administrator has disabled this account, so it cannot send. Ask the administrator to enable it again.
+                </p>
+              ) : null}
             </TabsContent>
 
             <TabsContent value="signature" className="mt-4 space-y-2">
@@ -404,7 +424,7 @@ function EditSenderDialog({ sender, onClose }: { sender: SenderAccountAdmin; onC
 
 // ------------------------------------------------------------------ card
 
-function VerifyStatus({ sender }: { sender: SenderAccountAdmin }) {
+function VerifyStatus({ sender }: { sender: ManagedSenderAccount }) {
   if (sender.lastVerifyError) {
     return (
       <div role="status" className="flex gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
@@ -423,18 +443,21 @@ function VerifyStatus({ sender }: { sender: SenderAccountAdmin }) {
   return <p className="text-sm text-muted-foreground">Not verified yet.</p>;
 }
 
-function SenderCard({ sender, users, onEdit }: { sender: SenderAccountAdmin; users: Map<string, AdminUser>; onEdit: () => void }) {
+function SenderCard({ scope, sender, users, onEdit }: {
+  scope: SendersScope; sender: ManagedSenderAccount; users: Map<string, AdminUser>; onEdit: () => void;
+}) {
   const qc = useQueryClient();
   const verify = useMutation({
-    mutationFn: () => api.post<{ ok: boolean; error?: string; sender: SenderAccountAdmin }>(`/admin/senders/${sender.id}/verify`),
+    mutationFn: () => api.post<{ ok: boolean; error?: string; sender: ManagedSenderAccount }>(`${API_BASE[scope]}/${sender.id}/verify`),
     onSuccess: (res) => {
-      qc.invalidateQueries({ queryKey: ADMIN_SENDERS_KEY });
+      qc.invalidateQueries({ queryKey: LIST_KEY[scope] });
       if (res.ok) toast.success(`${sender.displayName}: Gmail accepted the stored App Password.`);
       else toast.error(`${sender.displayName}: ${res.error}`);
     },
     onError: (err) => toast.error(errorMessage(err)),
   });
-  const allotted = sender.userIds.map(id => users.get(id)).filter((u): u is AdminUser => !!u);
+  const admin = isAdminView(sender) ? sender : null;
+  const allotted = (admin?.userIds ?? []).map(id => users.get(id)).filter((u): u is AdminUser => !!u);
   const pct = Math.min(100, Math.round((sender.usedToday / Math.max(1, sender.dailyLimit)) * 100));
 
   return (
@@ -444,7 +467,10 @@ function SenderCard({ sender, users, onEdit }: { sender: SenderAccountAdmin; use
           <h2 id={`sender-${sender.id}`} className="truncate text-lg font-semibold">{sender.displayName}</h2>
           <p className="flex items-center gap-1.5 truncate text-sm text-muted-foreground"><Mail className="size-3.5" aria-hidden="true" /> {sender.email}</p>
         </div>
-        {sender.disabled ? <Pill tone="danger">Disabled</Pill> : <Pill tone="success">Enabled</Pill>}
+        <div className="flex shrink-0 flex-col items-end gap-1.5">
+          {sender.disabled ? <Pill tone="danger">Disabled</Pill> : <Pill tone="success">Enabled</Pill>}
+          {scope === 'mine' && (sender.isOwner ? <Pill tone="gold">Added by you</Pill> : <Pill tone="neutral">Allotted to you</Pill>)}
+        </div>
       </header>
 
       <div className="flex-1 space-y-4 px-5 py-4">
@@ -478,7 +504,17 @@ function SenderCard({ sender, users, onEdit }: { sender: SenderAccountAdmin; use
               </div>
             </dd>
           </div>
-          <div className="col-span-2">
+          {admin && (
+            <div className="col-span-2">
+              <dt className="flex items-center gap-1.5 text-xs uppercase tracking-wide text-muted-foreground"><UserRound className="size-3.5" aria-hidden="true" /> Added by</dt>
+              <dd className="mt-0.5">
+                {admin.createdByName
+                  ? <>{admin.createdByName} <span className="text-muted-foreground">({admin.createdByRole === 'admin' ? 'administrator' : 'sender'})</span></>
+                  : <span className="text-muted-foreground">Unknown (user removed)</span>}
+              </dd>
+            </div>
+          )}
+          {admin && <div className="col-span-2">
             <dt className="flex items-center gap-1.5 text-xs uppercase tracking-wide text-muted-foreground"><Users className="size-3.5" aria-hidden="true" /> Allotted to</dt>
             <dd className="mt-1.5 flex flex-wrap gap-1">
               {allotted.length === 0
@@ -489,15 +525,23 @@ function SenderCard({ sender, users, onEdit }: { sender: SenderAccountAdmin; use
                   </span>
                 ))}
             </dd>
-          </div>
+          </div>}
         </dl>
       </div>
 
       <footer className="flex flex-wrap items-center justify-end gap-2 border-t bg-muted/30 px-5 py-3">
-        <Button variant="outline" size="sm" onClick={() => verify.mutate()} disabled={verify.isPending}>
-          {verify.isPending ? <Loader2 className="animate-spin" /> : <RefreshCw />} {verify.isPending ? 'Checking…' : 'Re-verify'}
-        </Button>
-        <Button size="sm" onClick={onEdit}><Pencil /> Edit</Button>
+        {sender.canManage ? (
+          <>
+            <Button variant="outline" size="sm" onClick={() => verify.mutate()} disabled={verify.isPending}>
+              {verify.isPending ? <Loader2 className="animate-spin" /> : <RefreshCw />} {verify.isPending ? 'Checking…' : 'Re-verify'}
+            </Button>
+            <Button size="sm" onClick={onEdit}><Pencil /> Edit</Button>
+          </>
+        ) : (
+          <p className="mr-auto flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Lock className="size-3.5" aria-hidden="true" /> Managed by the administrator
+          </p>
+        )}
       </footer>
     </article>
   );
@@ -505,19 +549,33 @@ function SenderCard({ sender, users, onEdit }: { sender: SenderAccountAdmin; use
 
 // ------------------------------------------------------------------ page
 
-export default function SendersPage() {
-  const sendersQ = useAdminSenders();
-  const usersQ = useAdminUsers();
+export function SendersView({ scope }: { scope: SendersScope }) {
+  const { isAdmin } = useAuth();
+  const adminQ = useAdminSenders({ enabled: scope === 'admin' });
+  const mineQ = useManagedSenders({ enabled: scope === 'mine' });
+  const sendersQ = scope === 'admin' ? adminQ : mineQ;
+  const senders: ManagedSenderAccount[] = sendersQ.data ?? [];
+  const usersQ = useAdminUsers({ enabled: scope === 'admin' && isAdmin });
   const users = useMemo(() => new Map((usersQ.data ?? []).map(u => [u.id, u])), [usersQ.data]);
   const [addOpen, setAddOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const editing = sendersQ.data?.find(s => s.id === editingId) ?? null;
+  const editing = senders.find(s => s.id === editingId) ?? null;
+  const own = senders.filter(s => s.isOwner);
+  const allottedToMe = senders.filter(s => !s.isOwner);
+
+  const cards = (list: ManagedSenderAccount[]) => (
+    <div className="grid gap-5 lg:grid-cols-2">
+      {list.map(s => <SenderCard key={s.id} scope={scope} sender={s} users={users} onEdit={() => setEditingId(s.id)} />)}
+    </div>
+  );
 
   return (
     <>
       <PageHeader
-        title="Sender accounts"
-        description="The @kiit.ac.in mailboxes that official mail is sent from. App Passwords are stored encrypted and can be replaced but never viewed."
+        title={scope === 'admin' ? 'Sender accounts' : 'My sender accounts'}
+        description={scope === 'admin'
+          ? 'Every @kiit.ac.in mailbox official mail is sent from, including ones users added themselves. App Passwords are stored encrypted and can be replaced but never viewed.'
+          : 'Mailboxes you can send from: the ones you add here, plus any the administrator allots to you. App Passwords are stored encrypted and can be replaced but never viewed.'}
         actions={<Button onClick={() => setAddOpen(true)}><Plus /> Add account</Button>}
       />
       <PageBody>
@@ -527,20 +585,40 @@ export default function SendersPage() {
           </div>
         ) : sendersQ.isError ? (
           <p role="alert" className="text-sm text-destructive">Could not load sender accounts: {errorMessage(sendersQ.error)}</p>
-        ) : !sendersQ.data?.length ? (
+        ) : !senders.length ? (
           <EmptyState icon={KeyRound} title="No sender accounts yet" action={<Button onClick={() => setAddOpen(true)}><Plus /> Add the first account</Button>}>
-            Add a @kiit.ac.in mailbox with a Google App Password. Users can send only from accounts you allot to them.
+            {scope === 'admin'
+              ? 'Add a @kiit.ac.in mailbox with a Google App Password. Users can send from accounts they add themselves and from accounts you allot to them.'
+              : 'Add a @kiit.ac.in mailbox you have access to, using a Google App Password. The administrator can also allot accounts to you.'}
           </EmptyState>
-        ) : (
-          <div className="grid gap-5 lg:grid-cols-2">
-            {sendersQ.data.map(s => <SenderCard key={s.id} sender={s} users={users} onEdit={() => setEditingId(s.id)} />)}
+        ) : scope === 'admin' ? cards(senders) : (
+          <div className="space-y-8">
+            <section aria-labelledby="own-heading" className="space-y-3">
+              <h2 id="own-heading" className="text-lg font-semibold">Added by you</h2>
+              {own.length ? cards(own) : (
+                <p className="text-sm text-muted-foreground">
+                  You haven’t added any accounts. Use <strong className="font-medium text-foreground">Add account</strong> to connect a mailbox you have access to.
+                </p>
+              )}
+            </section>
+            {allottedToMe.length > 0 && (
+              <section aria-labelledby="allotted-heading" className="space-y-3">
+                <h2 id="allotted-heading" className="text-lg font-semibold">Allotted by the administrator</h2>
+                {cards(allottedToMe)}
+              </section>
+            )}
           </div>
         )}
       </PageBody>
 
-      <AddSenderDialog open={addOpen} onOpenChange={setAddOpen} />
-      {editing && <EditSenderDialog key={editing.id} sender={editing} onClose={() => setEditingId(null)} />}
+      <AddSenderDialog scope={scope} open={addOpen} onOpenChange={setAddOpen} />
+      {editing && editing.canManage && (
+        <EditSenderDialog key={editing.id} scope={scope} sender={editing} onClose={() => setEditingId(null)} />
+      )}
     </>
   );
 }
 
+export default function SendersPage() {
+  return <SendersView scope="admin" />;
+}

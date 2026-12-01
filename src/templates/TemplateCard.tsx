@@ -1,5 +1,5 @@
 // One template in the library grid: live thumbnail, details and actions.
-import { Copy, MoreHorizontal, PencilLine, Send, Share2, Trash2, Users, Globe2, Lock } from 'lucide-react';
+import { Copy, FilePen, MoreHorizontal, PencilLine, Send, Share2, Trash2, Users, Globe2, Lock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -12,6 +12,8 @@ import { TemplateThumbnail } from './TemplateThumbnail';
 
 export interface CardActions {
   onUse: (t: TemplateSummary) => void;
+  /** Opens the standalone template editor (owners only). */
+  onEdit: (t: TemplateSummary) => void;
   onDuplicate: (t: TemplateSummary) => void;
   onRename: (t: TemplateSummary) => void;
   onShare: (t: TemplateSummary) => void;
@@ -55,6 +57,7 @@ export function TemplateCard({ t, isAdmin, busy, ...a }: CardActions & { t: Temp
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-52">
+              {t.isOwner && <DropdownMenuItem onSelect={() => a.onEdit(t)}><FilePen /> Edit template</DropdownMenuItem>}
               <DropdownMenuItem onSelect={() => a.onUse(t)}><Send /> Use in Compose</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => a.onDuplicate(t)} disabled={busy}><Copy /> Duplicate to My templates</DropdownMenuItem>
               {t.isOwner && <DropdownMenuItem onSelect={() => a.onRename(t)}><PencilLine /> Rename / category</DropdownMenuItem>}
@@ -101,6 +104,11 @@ export function TemplateCard({ t, isAdmin, busy, ...a }: CardActions & { t: Temp
             {!t.isOwner && (
               <Button variant="ghost" size="sm" onClick={() => a.onDuplicate(t)} disabled={busy} aria-label={`Duplicate ${t.name}`}>
                 <Copy /> <span className="hidden sm:inline">Duplicate</span>
+              </Button>
+            )}
+            {t.isOwner && (
+              <Button variant="outline" size="sm" onClick={() => a.onEdit(t)} aria-label={`Edit ${t.name}`}>
+                <FilePen /> Edit
               </Button>
             )}
             <Button size="sm" onClick={() => a.onUse(t)} aria-label={`Use ${t.name} in Compose`}>

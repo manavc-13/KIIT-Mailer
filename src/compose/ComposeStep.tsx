@@ -1,7 +1,8 @@
 // Step 2: the message. Template quick-switch, subject / preheader, rich or HTML editor,
 // theme + signature, optional plain-text part, attachments.
 import { useRef, useState } from 'react';
-import { Braces, ChevronDown, Code2, Save, Type, RefreshCw } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Braces, ChevronDown, Code2, FilePen, Save, Type, RefreshCw, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -24,7 +25,11 @@ import { AttachmentsPanel } from './Attachments';
 import { ThemePicker } from './ThemePicker';
 import { CharCounter, Section, Segmented } from './ui';
 
-export function ComposeStep({ onPickTemplate, onOpenSave }: { onPickTemplate: (t: Template) => void; onOpenSave: () => void }) {
+export function ComposeStep({ onPickTemplate, onOpenSave, onClear }: {
+  onPickTemplate: (t: Template) => void; onOpenSave: () => void;
+  /** Asks to discard this email (template, recipients, message, attachments) and start over. */
+  onClear: () => void;
+}) {
   const model = useRecipientModel();
   const mode = useComposeStore(s => s.mode);
   const templateId = useComposeStore(s => s.templateId);
@@ -38,12 +43,22 @@ export function ComposeStep({ onPickTemplate, onOpenSave }: { onPickTemplate: (t
         <span className="text-sm font-medium">Template</span>
         <TemplatePicker value={templateId} onPick={onPickTemplate} className="min-w-[14rem] flex-1 sm:flex-none" />
         {templateMeta && (
-          <span className="text-xs text-muted-foreground">
-            {dirty ? 'Edited since loading ' : 'Loaded '}<strong className="text-foreground">{templateMeta.name}</strong>
-          </span>
+          <>
+            <span className="text-xs text-muted-foreground">
+              {dirty ? 'Edited since loading ' : 'Loaded '}<strong className="text-foreground">{templateMeta.name}</strong>
+            </span>
+            {templateMeta.isOwner && (
+              <Button asChild variant="ghost" size="sm" title="Open the template in the template editor (this email is kept as a draft)">
+                <Link to={`/templates/${templateMeta.id}/edit`}><FilePen /> Edit template</Link>
+              </Button>
+            )}
+            <Button type="button" variant="ghost" size="sm" onClick={onClear} title="Discard this email and start a new one">
+              <RotateCcw /> Clear
+            </Button>
+          </>
         )}
         <Button type="button" variant="outline" size="sm" className="ml-auto" onClick={onOpenSave} title="Ctrl+S">
-          <Save /> {templateMeta?.isOwner ? 'Save / update template' : 'Save as template'}
+          <Save /> Save as new template
         </Button>
       </section>
 
@@ -129,12 +144,12 @@ function SubjectFields({ placeholders }: { placeholders: string[] }) {
 }
 
 // ------------------------------------------------------------------ body editor
-function extractBody(html: string): string {
+export function extractBody(html: string): string {
   const m = html.match(/<body[^>]*>([\s\S]*)<\/body>/i);
   return (m ? m[1] : html).replace(/<!--[\s\S]*?-->/g, '').trim();
 }
 
-function wrapAsDocument(fragment: string, subject: string): string {
+export function wrapAsDocument(fragment: string, subject: string): string {
   const title = subject.replace(/[<>&]/g, '');
   return `<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="UTF-8">\n<meta name="viewport" content="width=device-width, initial-scale=1.0">\n<title>${title}</title>\n</head>\n<body>\n${fragment}\n</body>\n</html>\n`;
 }

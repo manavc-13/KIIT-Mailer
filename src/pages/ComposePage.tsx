@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
-import { ArrowLeft, ArrowRight, Check, Eye, EyeOff, KeyRound, Loader2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, Eye, EyeOff, KeyRound, Loader2, RotateCcw } from 'lucide-react';
+import { deleteUpload } from '@/lib/uploads';
 import { PageBody, PageHeader } from '@/components/AppShell';
 import { Button } from '@/components/ui/button';
 import {
@@ -121,27 +122,24 @@ export default function ComposePage() {
     return () => { cancelled = true; };
   }, [templateParam, user, ownerId, sendersLoading, requestTemplate, setParams]);
 
-  // ?new=1 ("New template" on the Templates page): start from a blank compose. If there is
-  // unsaved work, don't silently discard it; offer the reset as an explicit toast action.
-  const newParam = params.get('new');
-  useEffect(() => {
-    if (!newParam || !user || ownerId !== user.id) return;
-    setParams(p => { p.delete('new'); return p; }, { replace: true });
-    const startNew = () => {
-      clearDraft(user.id);
-      useComposeStore.getState().reset(user.id);
-      useComposeStore.getState().setStep('compose');
-      toast.success('Started a new email', { description: 'Write it, then use "Save as template" to add it to your library.' });
-    };
+  // ---- clear everything: template, recipients, message and attachments, back to step 1.
+  // The loaded template itself is never changed; only this email is discarded.
+  const [confirmClear, setConfirmClear] = useState(false);
+  const templateLoaded = useComposeStore(s => s.templateId !== null);
+  const hasAttachments = useComposeStore(s => s.attachments.length > 0);
+  const hasContent = useComposeStore(s => hasComposeContent(s));
+  const hasRecipients = model.rows.some(r => Object.values(r).some(v => String(v ?? '').trim()));
+  const canClear = templateLoaded || hasAttachments || hasContent || hasRecipients;
+  const clearEverything = useCallback(() => {
+    if (!user) return;
     const s = useComposeStore.getState();
-    if (hasComposeContent(s)) {
-      toast('You have an email in progress', {
-        description: 'Starting a new template will discard it.',
-        action: { label: 'Discard and start new', onClick: startNew },
-        duration: 10000,
-      });
-    } else startNew();
-  }, [newParam, user, ownerId, setParams]);
+    for (const a of s.attachments) if (a.ref) void deleteUpload(a.ref.id).catch(() => { /* best effort */ });
+    clearDraft(user.id);
+    s.reset(user.id);
+    setConfirmClear(false);
+    document.querySelector('main')?.scrollTo({ top: 0, behavior: 'smooth' });
+    toast.success('Cleared. You are starting a new email.');
+  }, [user]);
 
   // ---- step navigation
   const goTo = useCallback((target: ComposeStep) => {
@@ -198,8 +196,35 @@ export default function ComposePage() {
         description={sender
           ? <>Signature and letterhead from <strong className="font-medium text-foreground">{sender.displayName}</strong>.</>
           : 'Choose the account to send from.'}
-        actions={<SenderSelect />}
+        actions={
+          <div className="flex flex-wrap items-end gap-2">
+            <Button
+              type="button" variant="outline" size="sm" className="mb-0.5"
+              disabled={!canClear} onClick={() => setConfirmClear(true)}
+              title={canClear ? 'Discard this email and start a new one' : 'Nothing to clear yet'}
+            >
+              <RotateCcw /> Clear everything
+            </Button>
+            <SenderSelect />
+          </div>
+        }
       />
+      <AlertDialog open={confirmClear} onOpenChange={setConfirmClear}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Clear this email and start over?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {templateLoaded
+                ? 'The loaded template, recipients, subject, message and attachments are removed from this email. The saved template itself is not changed.'
+                : 'Recipients, subject, message and attachments are removed. This cannot be undone.'}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep working</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={clearEverything}><RotateCcw /> Clear everything</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {sendersError ? (
         <div role="alert" className="mx-6 mt-4 rounded-md border border-destructive/30 bg-destructive/5 px-4 py-2 text-sm text-destructive lg:mx-10">
           Could not load your sender accounts: {errorMessage(sendersError)}
@@ -215,7 +240,7 @@ export default function ComposePage() {
         ) : (
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(340px,420px)]">
             <div className="min-w-0">
-              {step === 'recipients' ? <RecipientsStep /> : <ComposeStepView onPickTemplate={requestTemplate} onOpenSave={() => setSaveOpen(true)} />}
+              {step === 'recipients' ? <RecipientsStep /> : <ComposeStepView onPickTemplate={requestTemplate} onOpenSave={() => setSaveOpen(true)} onClear={() => setConfirmClear(true)} />}
               <StepNav step={step} onBack={() => goTo(STEPS[STEP_INDEX[step] - 1].id)} onNext={next} />
               {!isLarge && <InlinePreview />}
             </div>
@@ -239,8 +264,10 @@ export default function ComposePage() {
         open={saveOpen}
         onOpenChange={setSaveOpen}
         content={saveContent}
-        existing={templateMeta}
-        // SaveTemplateDialog shows the success toast ("Saved "X" to My templates" / "Updated "X"").
+        // Compose only ever creates a NEW template from this email. Changing an existing template
+        // happens in the template editor, so sending an email never silently edits a template.
+        existing={null}
+        // SaveTemplateDialog shows the success toast ("Saved "X" to My templates").
         onSaved={t => useComposeStore.getState().setTemplateMeta(t)}
       />
 

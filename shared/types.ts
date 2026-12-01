@@ -28,7 +28,19 @@ export interface PublicUser {
 export interface MeResponse { user: PublicUser }
 
 // ------------------------------------------------------------------ sender accounts
-// GET  /api/senders                    -> { senders: SenderAccount[] }  (only accounts allotted to the caller; admins see all enabled)
+// Who can use an account:
+//   admins  -> every account
+//   senders -> accounts they added themselves, plus accounts an admin allotted to them
+// Who can edit an account: admins (any), and the sender who added it (except enable/disable,
+// which stays an admin decision).
+//
+// GET  /api/senders                    -> { senders: SenderAccount[] }  (usable now: enabled accounts the caller can send from)
+// --- self-service (any signed-in user) ---
+// GET    /api/senders/manage           -> { senders: ManagedSenderAccount[] }  (accounts the caller added or was allotted, incl. disabled)
+// POST   /api/senders                  CreateSenderRequest -> { sender: ManagedSenderAccount }   (SMTP verify() must pass first)
+// PATCH  /api/senders/:id              UpdateSenderRequest (no `disabled`) -> { sender: ManagedSenderAccount }   (own accounts only)
+// POST   /api/senders/:id/verify       -> { ok, error?, sender: ManagedSenderAccount }   (own accounts only)
+// POST   /api/senders/test-credentials { email, appPassword } -> { ok: boolean, error?: string }
 // --- admin only ---
 // GET    /api/admin/senders            -> { senders: SenderAccountAdmin[] }
 // POST   /api/admin/senders            CreateSenderRequest -> { sender: SenderAccountAdmin }  (SMTP verify() must pass first)
@@ -39,11 +51,20 @@ export interface SenderAccount {
   id: string; email: string; displayName: string; replyTo: string | null;
   defaultTheme: ThemeId; signatureHtml: string | null; signatureDoc: unknown | null;
   dailyLimit: number; usedToday: number; disabled: boolean;
+  /** The signed-in user added this account themselves. */
+  isOwner: boolean;
+  /** The signed-in user may edit this account (admin, or the user who added it). */
+  canManage: boolean;
 }
-export interface SenderAccountAdmin extends SenderAccount {
+/** An account as shown on the "Sender accounts" management page (never includes the App Password). */
+export interface ManagedSenderAccount extends SenderAccount {
   appPasswordHint: string | null; // e.g. "abcd" -> UI shows ••••abcd
   lastVerifiedAt: string | null; lastVerifyError: string | null;
-  createdAt: string; userIds: string[]; // users allotted to this account
+  createdAt: string;
+}
+export interface SenderAccountAdmin extends ManagedSenderAccount {
+  userIds: string[]; // users allotted to this account by an admin
+  createdById: string | null; createdByName: string | null; createdByRole: Role | null;
 }
 export interface CreateSenderRequest {
   email: string; displayName: string; replyTo?: string | null; appPassword: string;
@@ -57,7 +78,12 @@ export interface UpdateSenderRequest extends Partial<Omit<CreateSenderRequest, '
 // PATCH  /api/admin/users/:id                UpdateUserRequest -> { user: AdminUser }   (disabling revokes sessions)
 // POST   /api/admin/users/:id/reset-password -> { tempPassword: string }                (revokes sessions, forces change)
 // PUT    /api/admin/users/:id/senders        { senderAccountIds: string[] } -> { user: AdminUser }
-export interface AdminUser extends PublicUser { senderAccountIds: string[] }
+export interface AdminUser extends PublicUser {
+  /** Accounts an admin allotted to this user. */
+  senderAccountIds: string[];
+  /** Accounts this user added themselves (they can always use these). */
+  ownedSenderAccountIds: string[];
+}
 export interface CreateUserRequest { email: string; name: string; role: Role; senderAccountIds?: string[] }
 export interface UpdateUserRequest { name?: string; role?: Role; disabled?: boolean }
 

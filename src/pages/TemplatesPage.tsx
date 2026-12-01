@@ -136,7 +136,8 @@ export default function TemplatesPage() {
 
   // ------------------------------------------------------------ actions
   const onUse = (t: TemplateSummary) => navigate(`/compose?template=${t.id}`);
-  const onNew = () => navigate('/compose?new=1', { state: { newTemplate: true } });
+  const onNew = () => navigate('/templates/new');
+  const onEdit = (t: TemplateSummary) => navigate(`/templates/${t.id}/edit`);
 
   async function onDuplicate(t: TemplateSummary) {
     setBusyId(t.id);
@@ -145,7 +146,7 @@ export default function TemplatesPage() {
       primeTemplate(qc, template);
       await qc.invalidateQueries({ queryKey: ['templates'] });
       toast.success(`Copied to My templates as "${template.name}"`, {
-        action: { label: 'Open', onClick: () => navigate(`/compose?template=${template.id}`) },
+        action: { label: 'Edit copy', onClick: () => navigate(`/templates/${template.id}/edit`) },
       });
     } catch (err) {
       toast.error(errorMessage(err));
@@ -294,7 +295,7 @@ export default function TemplatesPage() {
               {shown.map(t => (
                 <TemplateCard
                   key={t.id} t={t} isAdmin={isAdmin} busy={busyId === t.id}
-                  onUse={onUse} onDuplicate={onDuplicate} onRename={setRenaming} onShare={setSharing} onDelete={setDeleting}
+                  onUse={onUse} onEdit={onEdit} onDuplicate={onDuplicate} onRename={setRenaming} onShare={setSharing} onDelete={setDeleting}
                 />
               ))}
             </div>

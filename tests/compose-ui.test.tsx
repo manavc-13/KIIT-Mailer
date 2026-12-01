@@ -13,6 +13,7 @@ import type { Job, SenderAccount } from '../shared/types';
 const sender: SenderAccount = {
   id: 's1', email: 'iqac@kiit.ac.in', displayName: 'IQAC KIIT', replyTo: null, defaultTheme: 'meridian',
   signatureHtml: '<p>sig</p>', signatureDoc: null, dailyLimit: 2000, usedToday: 312, disabled: false,
+  isOwner: false, canManage: false,
 };
 const job: Job = {
   id: 'j1', userId: 'u1', senderAccountId: 's1', senderEmail: sender.email, templateId: null, mode: 'personal',

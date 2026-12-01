@@ -12,10 +12,12 @@ import ChangePasswordPage from '@/pages/ChangePasswordPage';
 const ComposePage = lazy(() => import('@/pages/ComposePage'));
 const SendProgressPage = lazy(() => import('@/pages/SendProgressPage'));
 const TemplatesPage = lazy(() => import('@/pages/TemplatesPage'));
+const TemplateEditorPage = lazy(() => import('@/pages/TemplateEditorPage'));
 const HistoryPage = lazy(() => import('@/pages/HistoryPage'));
 const JobDetailPage = lazy(() => import('@/pages/JobDetailPage'));
 const UsersPage = lazy(() => import('@/pages/admin/UsersPage'));
 const SendersPage = lazy(() => import('@/pages/admin/SendersPage'));
+const MySendersPage = lazy(() => import('@/pages/MySendersPage'));
 const AuditPage = lazy(() => import('@/pages/admin/AuditPage'));
 const SuppressionsPage = lazy(() => import('@/pages/admin/SuppressionsPage'));
 
@@ -53,8 +55,11 @@ export default function App() {
             <Route path="/compose" element={<ComposePage />} />
             <Route path="/send/:jobId" element={<SendProgressPage />} />
             <Route path="/templates" element={<TemplatesPage />} />
+            <Route path="/templates/new" element={<TemplateEditorPage />} />
+            <Route path="/templates/:id/edit" element={<TemplateEditorPage />} />
             <Route path="/history" element={<HistoryPage />} />
             <Route path="/history/:jobId" element={<JobDetailPage />} />
+            <Route path="/senders" element={<MySendersPage />} />
             <Route element={<RequireAdmin />}>
               <Route path="/admin/users" element={<UsersPage />} />
               <Route path="/admin/senders" element={<SendersPage />} />

@@ -81,12 +81,16 @@ describe('UsersPage', () => {
     vi.stubGlobal('fetch', vi.fn((url: string) => {
       if (url.endsWith('/auth/me')) return json(200, { user: ADMIN });
       if (url.endsWith('/admin/users')) return json(200, { users: [
-        { ...ADMIN, senderAccountIds: [] },
-        { ...ADMIN, id: 'u2', email: 'ravi@kiit.ac.in', name: 'Ravi Sender', role: 'sender', mustChangePassword: true, senderAccountIds: ['s1'] },
+        { ...ADMIN, senderAccountIds: [], ownedSenderAccountIds: [] },
+        { ...ADMIN, id: 'u2', email: 'ravi@kiit.ac.in', name: 'Ravi Sender', role: 'sender', mustChangePassword: true, senderAccountIds: ['s1'], ownedSenderAccountIds: ['s2'] },
       ] });
       if (url.endsWith('/admin/senders')) return json(200, { senders: [
         { id: 's1', email: 'iqac@kiit.ac.in', displayName: 'IQAC Office', replyTo: null, defaultTheme: 'heritage', signatureHtml: null, signatureDoc: null,
-          dailyLimit: 2000, usedToday: 0, disabled: false, appPasswordHint: 'mnop', lastVerifiedAt: null, lastVerifyError: null, createdAt: '2026-01-01T00:00:00Z', userIds: ['u2'] },
+          dailyLimit: 2000, usedToday: 0, disabled: false, isOwner: true, canManage: true, appPasswordHint: 'mnop', lastVerifiedAt: null, lastVerifyError: null,
+          createdAt: '2026-01-01T00:00:00Z', userIds: ['u2'], createdById: 'u1', createdByName: 'Admin', createdByRole: 'admin' },
+        { id: 's2', email: 'dept.cse@kiit.ac.in', displayName: 'CSE Department', replyTo: null, defaultTheme: 'heritage', signatureHtml: null, signatureDoc: null,
+          dailyLimit: 2000, usedToday: 0, disabled: false, isOwner: false, canManage: true, appPasswordHint: 'wxyz', lastVerifiedAt: null, lastVerifyError: null,
+          createdAt: '2026-01-02T00:00:00Z', userIds: [], createdById: 'u2', createdByName: 'Ravi Sender', createdByRole: 'sender' },
       ] });
       return json(404, { error: 'nf' });
     }));
@@ -97,6 +101,8 @@ describe('UsersPage', () => {
     expect(text).toContain('Awaiting first sign-in');
     expect(text).toContain('IQAC Office');
     expect(text).toContain('(you)');
+    // An account the sender added themselves is listed and marked as their own.
+    expect(text).toContain('CSE Department (own)');
   });
 });
 

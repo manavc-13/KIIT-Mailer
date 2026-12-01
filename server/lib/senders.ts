@@ -9,13 +9,17 @@ import nodemailer from 'nodemailer';
 import { db, schema } from '../db/client.js';
 import { open } from './crypto.js';
 import { iso } from './http.js';
-import { quotaDay, type SenderRow } from './access.js';
-import type { SenderAccount, SenderAccountAdmin, ThemeId } from '../../shared/types.js';
+import { canManageSender, ownsSender, quotaDay, type SenderRow } from './access.js';
+import type { UserRow } from '../types.js';
+import type { ManagedSenderAccount, Role, SenderAccount, SenderAccountAdmin, ThemeId } from '../../shared/types.js';
 
 const THEME_IDS: ThemeId[] = ['heritage', 'meridian', 'letterhead', 'slate', 'plain'];
 export const isThemeId = (v: unknown): v is ThemeId => typeof v === 'string' && (THEME_IDS as string[]).includes(v);
 
-export function toSenderAccount(row: SenderRow, usedToday: number): SenderAccount {
+type Viewer = Pick<UserRow, 'id' | 'role'>;
+
+/** Fields are listed one by one (never spread from the row) so ciphertext columns can never leak. */
+export function toSenderAccount(row: SenderRow, usedToday: number, viewer: Viewer): SenderAccount {
   return {
     id: row.id,
     email: row.email,
@@ -27,18 +31,33 @@ export function toSenderAccount(row: SenderRow, usedToday: number): SenderAccoun
     dailyLimit: row.dailyLimit,
     usedToday,
     disabled: row.disabled,
+    isOwner: ownsSender(viewer, row),
+    canManage: canManageSender(viewer, row),
   };
 }
 
-/** Admin view. Deliberately lists fields one by one so ciphertext columns can never leak. */
-export function toSenderAccountAdmin(row: SenderRow, usedToday: number, userIds: string[]): SenderAccountAdmin {
+/** View for the "Sender accounts" management page. */
+export function toManagedSender(row: SenderRow, usedToday: number, viewer: Viewer): ManagedSenderAccount {
   return {
-    ...toSenderAccount(row, usedToday),
+    ...toSenderAccount(row, usedToday, viewer),
     appPasswordHint: row.appPasswordHint,
     lastVerifiedAt: iso(row.lastVerifiedAt),
     lastVerifyError: row.lastVerifyError,
     createdAt: row.createdAt.toISOString(),
+  };
+}
+
+/** Admin view: adds who the account is allotted to and who added it. */
+export function toSenderAccountAdmin(
+  row: SenderRow, usedToday: number, userIds: string[], viewer: Viewer,
+  creator: { name: string; role: Role } | null,
+): SenderAccountAdmin {
+  return {
+    ...toManagedSender(row, usedToday, viewer),
     userIds,
+    createdById: row.createdBy,
+    createdByName: creator?.name ?? null,
+    createdByRole: creator?.role ?? null,
   };
 }
 

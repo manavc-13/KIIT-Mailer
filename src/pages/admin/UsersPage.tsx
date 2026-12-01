@@ -9,6 +9,7 @@ import { toast } from 'sonner';
 import { PageHeader, PageBody } from '@/components/AppShell';
 import { api, errorMessage } from '@/lib/api';
 import { ME_KEY, useAuth } from '@/lib/auth';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -43,8 +44,10 @@ function StatusBadge({ user }: { user: AdminUser }) {
   return <Pill tone="success">Active</Pill>;
 }
 
-function SenderChecklist({ senders, value, onChange, idPrefix }: {
+function SenderChecklist({ senders, value, onChange, idPrefix, ownedIds = [] }: {
   senders: SenderAccountAdmin[]; value: string[]; onChange: (ids: string[]) => void; idPrefix: string;
+  /** Accounts this user added themselves: always usable, so shown ticked and locked. */
+  ownedIds?: string[];
 }) {
   if (!senders.length) {
     return <p className="rounded-md border border-dashed px-3 py-4 text-sm text-muted-foreground">No sender accounts have been added yet. Add them on the Sender accounts page.</p>;
@@ -54,13 +57,18 @@ function SenderChecklist({ senders, value, onChange, idPrefix }: {
     <div className="max-h-64 divide-y overflow-y-auto rounded-md border bg-card">
       {senders.map(s => {
         const id = `${idPrefix}-${s.id}`;
+        const owned = ownedIds.includes(s.id);
         return (
-          <label key={s.id} htmlFor={id} className="flex cursor-pointer items-start gap-3 px-3 py-2.5 hover:bg-muted/60">
-            <Checkbox id={id} className="mt-0.5" checked={value.includes(s.id)} onCheckedChange={c => toggle(s.id, c === true)} />
+          <label key={s.id} htmlFor={id} className={cn('flex items-start gap-3 px-3 py-2.5', owned ? 'cursor-default bg-muted/30' : 'cursor-pointer hover:bg-muted/60')}>
+            <Checkbox
+              id={id} className="mt-0.5" disabled={owned}
+              checked={owned || value.includes(s.id)} onCheckedChange={c => toggle(s.id, c === true)}
+            />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-medium">{s.displayName}</span>
               <span className="block truncate text-xs text-muted-foreground">{s.email}</span>
             </span>
+            {owned && <Pill tone="gold" title="This user added the account, so they can always send from it.">Added by them</Pill>}
             {s.disabled && <Pill tone="danger">Disabled</Pill>}
           </label>
         );
@@ -261,11 +269,11 @@ function SenderAccessDialog({ user, senders, onClose }: { user: AdminUser | null
         <DialogHeader>
           <DialogTitle className="font-serif text-xl">Sender access for {user.name}</DialogTitle>
           <DialogDescription>
-            Tick the accounts {user.name} may send from. Only these appear in their From list.
+            Tick the accounts {user.name} may send from. Their From list shows these plus any accounts they added themselves.
             {user.role === 'admin' && ' As an administrator they can already use every enabled account.'}
           </DialogDescription>
         </DialogHeader>
-        <SenderChecklist senders={senders} value={ids} onChange={setIds} idPrefix="sa" />
+        <SenderChecklist senders={senders} value={ids.filter(i => !user.ownedSenderAccountIds.includes(i))} onChange={setIds} idPrefix="sa" ownedIds={user.ownedSenderAccountIds} />
         <DialogFooter>
           <Button variant="ghost" onClick={onClose} disabled={save.isPending}>Cancel</Button>
           <Button onClick={() => save.mutate()} disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Save access'}</Button>
@@ -371,22 +379,31 @@ export default function UsersPage() {
                         <TableCell className="max-w-[22rem] whitespace-normal">
                           {u.role === 'admin' ? (
                             <span className="text-xs text-muted-foreground">All enabled accounts</span>
-                          ) : u.senderAccountIds.length === 0 ? (
+                          ) : u.senderAccountIds.length === 0 && u.ownedSenderAccountIds.length === 0 ? (
                             <button type="button" onClick={() => setAccess(u)} className="text-xs text-muted-foreground underline-offset-2 hover:underline">
-                              None allotted
+                              None yet
                             </button>
                           ) : (
                             <div className="flex flex-wrap gap-1">
-                              {u.senderAccountIds.map(id => {
+                              {[
+                                ...u.ownedSenderAccountIds.map(id => ({ id, owned: true })),
+                                ...u.senderAccountIds.filter(id => !u.ownedSenderAccountIds.includes(id)).map(id => ({ id, owned: false })),
+                              ].map(({ id, owned }) => {
                                 const s = senderById.get(id);
                                 return (
                                   <Tooltip key={id}>
                                     <TooltipTrigger asChild>
-                                      <span className="inline-flex max-w-[11rem] truncate rounded border bg-secondary px-1.5 py-0.5 text-xs text-secondary-foreground">
-                                        {s?.displayName ?? 'Unknown account'}
+                                      <span className={cn(
+                                        'inline-flex max-w-[11rem] truncate rounded border px-1.5 py-0.5 text-xs',
+                                        owned ? 'border-gold/40 bg-gold-soft text-accent-foreground' : 'bg-secondary text-secondary-foreground',
+                                      )}>
+                                        {s?.displayName ?? 'Unknown account'}{owned && ' (own)'}
                                       </span>
                                     </TooltipTrigger>
-                                    <TooltipContent>{s ? `${s.email}${s.disabled ? ' (disabled)' : ''}` : id}</TooltipContent>
+                                    <TooltipContent>
+                                      {s ? `${s.email}${s.disabled ? ' (disabled)' : ''}` : id}
+                                      {owned ? ' · added by this user' : ' · allotted by an administrator'}
+                                    </TooltipContent>
                                   </Tooltip>
                                 );
                               })}
