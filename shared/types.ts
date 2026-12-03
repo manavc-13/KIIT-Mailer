@@ -140,6 +140,12 @@ export interface UploadConfig {
   publicImages: boolean; // a public Blob store is configured for in-body images
   maxRawAttachmentBytes: number; maxEncodedMessageBytes: number; softWarnBytes: number; mimeOverheadBytes: number;
   degradedReason: string | null;
+  /**
+   * How the browser uploads to Blob (provider 'blob' only):
+   *   'client-token' -> @vercel/blob/client upload()          (store connected with a read-write token)
+   *   'presigned'    -> @vercel/blob/client uploadPresigned() (token-less store, server signs with OIDC)
+   */
+  blobUploadMode?: 'client-token' | 'presigned' | null;
 }
 export interface UploadRef {
   id: string; kind: UploadKind; filename: string; contentType: string; size: number;

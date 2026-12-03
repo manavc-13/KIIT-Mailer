@@ -2,17 +2,22 @@
 // legacy/lib/local-upload.js, now owner-checked and DB-backed).
 //
 // Providers:
-//   'blob'  - on Vercel with BLOB_READ_WRITE_TOKEN (a PRIVATE store). The browser
-//             uploads straight to Blob storage; the server reads it back with get().
+//   'blob'  - on Vercel with a PRIVATE Blob store connected. The browser uploads straight to
+//             Blob storage; the server reads it back with get().
 //   'local' - local dev server: files in os.tmpdir()/kiit-mailer-uploads.
-// In-body images go to the PUBLIC store (BLOB_PUBLIC_READ_WRITE_TOKEN) when it exists;
-// otherwise they are stored like attachments and turned into CID inline images at send.
+// In-body images go to a PUBLIC store when one is connected; otherwise they are stored like
+// attachments and turned into CID inline images at send.
+//
+// A store can be connected two ways (see blob-stores.ts): a read-write token
+// (BLOB_READ_WRITE_TOKEN), or Vercel's newer token-less connection, where only a store id is
+// set (e.g. BLOB_READ_WRITE_TOKEN_STORE_ID) and the function authenticates with Vercel OIDC.
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { and, eq, inArray } from 'drizzle-orm';
 import { get, put, del } from '@vercel/blob';
+import { privateStore, publicStore, storeOfUrl } from './blob-stores.js';
 import { db, schema } from '../db/client.js';
 import { badRequest } from './http.js';
 import {
@@ -27,8 +32,6 @@ export type UploadRow = typeof schema.uploads.$inferSelect;
 export const LOCAL_UPLOAD_DIR = path.join(os.tmpdir(), 'kiit-mailer-uploads');
 
 export const isVercel = () => !!process.env.VERCEL;
-export const privateToken = () => process.env.BLOB_READ_WRITE_TOKEN || '';
-export const publicToken = () => process.env.BLOB_PUBLIC_READ_WRITE_TOKEN || '';
 
 export function storageProvider(): 'blob' | 'local' {
   return isVercel() ? 'blob' : 'local';
@@ -36,8 +39,8 @@ export function storageProvider(): 'blob' | 'local' {
 
 /** Null when uploads work; otherwise a plain-English reason (and uploads answer 400). */
 export function degradedReason(): string | null {
-  if (isVercel() && !privateToken()) {
-    return 'No Vercel Blob store is connected to this deployment, so files cannot be uploaded. An administrator needs to create a private Blob store and set BLOB_READ_WRITE_TOKEN.';
+  if (isVercel() && !privateStore()) {
+    return 'No Vercel Blob store is connected to this deployment, so files cannot be uploaded. An administrator needs to connect a private Blob store to this project (Vercel → Storage), then redeploy.';
   }
   return null;
 }
@@ -45,7 +48,8 @@ export function degradedReason(): string | null {
 export function uploadConfig(): UploadConfig {
   return {
     provider: storageProvider(),
-    publicImages: !!publicToken(),
+    publicImages: !!publicStore(),
+    blobUploadMode: isVercel() ? (privateStore()?.mode === 'oidc' ? 'presigned' : 'client-token') : null,
     maxRawAttachmentBytes: maxRawAttachmentBytes(),
     maxEncodedMessageBytes: GMAIL_MAX_MESSAGE_BYTES,
     softWarnBytes: SOFT_WARN_BYTES,
@@ -64,30 +68,8 @@ export const maxBytesFor = (kind: UploadKind) => (kind === 'image' ? MAX_IMAGE_B
 export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 export const isImageType = (ct: string) => IMAGE_TYPES.includes(ct.split(';')[0].trim().toLowerCase().replace('image/jpg', 'image/jpeg'));
 
-/** Store id embedded in a Blob read-write token ("vercel_blob_rw_<storeId>_<secret>"). */
-export function blobStoreId(token: string): string | null {
-  const m = /^vercel_blob_rw_([A-Za-z0-9]+)_/.exec(token || '');
-  return m ? m[1].toLowerCase() : null;
-}
-
 /** Which configured store a blob URL belongs to (null = not ours / not a blob URL). */
-export function blobStoreOf(url: string): 'private' | 'public' | null {
-  let host: string;
-  try {
-    const u = new URL(url);
-    if (u.protocol !== 'https:') return null;
-    host = u.hostname.toLowerCase();
-  } catch { return null; }
-  if (!host.endsWith('.blob.vercel-storage.com')) return null;
-  const matches = (tok: string) => {
-    if (!tok) return false;
-    const id = blobStoreId(tok);
-    return id ? host.startsWith(id + '.') : true; // unknown token format: accept by suffix only
-  };
-  if (matches(publicToken()) && (host.includes('.public.') || !matches(privateToken()))) return 'public';
-  if (matches(privateToken())) return 'private';
-  return null;
-}
+export const blobStoreOf = (url: string): 'private' | 'public' | null => storeOfUrl(url);
 
 export function publicUrlFor(row: Pick<UploadRow, 'id' | 'kind' | 'url'>): string | null {
   if (row.kind !== 'image') return null;
@@ -127,11 +109,12 @@ export async function storeUpload(ownerId: string, kind: UploadKind, buf: Buffer
   const name = safeFilename(filename, kind === 'image' ? 'image' : 'attachment');
 
   let provider: string; let url: string | null = null; let localId: string | null = null;
-  if (kind === 'image' && publicToken()) {
-    const r = await put(`images/${name}`, buf, { access: 'public', token: publicToken(), contentType, addRandomSuffix: true });
+  const pub = publicStore();
+  if (kind === 'image' && pub) {
+    const r = await put(`images/${name}`, buf, { access: 'public', ...pub.auth, contentType, addRandomSuffix: true });
     provider = 'blob'; url = r.url;
   } else if (storageProvider() === 'blob') {
-    const r = await put(`${kind === 'image' ? 'images' : 'attachments'}/${name}`, buf, { access: 'private', token: privateToken(), contentType, addRandomSuffix: true });
+    const r = await put(`${kind === 'image' ? 'images' : 'attachments'}/${name}`, buf, { access: 'private', ...privateStore()!.auth, contentType, addRandomSuffix: true });
     provider = 'blob'; url = r.url;
   } else {
     provider = 'local'; localId = await writeLocal(buf, { filename: name, contentType });
@@ -158,7 +141,9 @@ export async function readUpload(row: UploadRow): Promise<Buffer> {
     return Buffer.from(await res.arrayBuffer());
   }
   // Private store: a plain fetch gets 400 ("Cannot use public access on a private store"); use the SDK.
-  const result = await get(row.url, { access: 'private', token: privateToken() || undefined });
+  const creds = privateStore();
+  if (!creds) throw gone();
+  const result = await get(row.url, { access: 'private', ...creds.auth });
   if (!result || result.statusCode !== 200 || !result.stream) throw gone();
   const chunks: Uint8Array[] = [];
   for await (const c of result.stream as unknown as AsyncIterable<Uint8Array>) chunks.push(c);
@@ -172,9 +157,8 @@ export async function deleteUploadStorage(row: UploadRow): Promise<void> {
       await fs.promises.rm(localPath(row.localId), { force: true });
       await fs.promises.rm(localMetaPath(row.localId), { force: true });
     } else if (row.url) {
-      const store = blobStoreOf(row.url);
-      const token = store === 'public' ? publicToken() : privateToken();
-      if (token) await del(row.url, { token });
+      const creds = blobStoreOf(row.url) === 'public' ? publicStore() : privateStore();
+      if (creds) await del(row.url, creds.auth);
     }
   } catch (err) {
     console.error('[uploads] failed to delete stored file', row.id, err);

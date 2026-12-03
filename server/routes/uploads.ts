@@ -4,17 +4,18 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { and, eq } from 'drizzle-orm';
-import { handleUpload, type HandleUploadBody } from '@vercel/blob/client';
-import { head } from '@vercel/blob';
+import { handleUpload, handleUploadPresigned, type HandleUploadBody, type HandleUploadPresignedBody } from '@vercel/blob/client';
+import { head, issueSignedToken } from '@vercel/blob';
 import type { AppEnv } from '../types.js';
 import { db, schema } from '../db/client.js';
 import { requireUser, me } from '../lib/session.js';
 import { body, badRequest, forbidden, notFound, unauthorized } from '../lib/http.js';
 import {
-  uploadConfig, assertUploadsAvailable, storageProvider, privateToken, publicToken, maxBytesFor, IMAGE_TYPES, isImageType,
+  uploadConfig, assertUploadsAvailable, storageProvider, maxBytesFor, IMAGE_TYPES, isImageType,
   blobStoreOf, toUploadRef, storeUpload, readUpload, deleteUploadStorage, safeFilename,
 } from '../lib/attachments.js';
 import { fetchImageSafely, FetchBlockedError } from '../lib/send/ssrf.js';
+import { privateStore, publicStore, type BlobStoreCreds } from '../lib/blob-stores.js';
 import type { UploadKind } from '../../shared/types.js';
 
 const r = new Hono<AppEnv>();
@@ -33,43 +34,106 @@ const kindSchema = z.enum(['attachment', 'image']);
 r.get('/config', (c) => c.json(uploadConfig()));
 
 // ---------------------------------------------------------------- Vercel Blob client-upload handshake
+// The browser asks here for permission to upload one file straight to Blob storage.
+//   Token-less store (OIDC):  'blob.generate-presigned-url' -> a presigned URL scoped to one pathname.
+//   Read-write token store:   'blob.generate-client-token'  -> a client token (classic flow).
+// 'blob.upload-completed' is Vercel's optional server-to-server callback (no session; signed).
+type HandshakeBody = HandleUploadBody | HandleUploadPresignedBody;
+
+/** Pathnames the browser may upload to: <attachments|images>/<uuid>/<file name>. */
+const PATHNAME_RE = /^(attachments|images)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[^/\\]{1,200}$/i;
+
+function kindFromPayload(clientPayload: string | null | undefined): UploadKind {
+  try { return (JSON.parse(clientPayload || '{}') as { kind?: string }).kind === 'image' ? 'image' : 'attachment'; }
+  catch { return 'attachment'; }
+}
+
 r.post('/blob-token', async (c) => {
-  let payload: HandleUploadBody;
+  let payload: HandshakeBody;
   try { payload = await c.req.json(); } catch { throw badRequest('Request body must be JSON.'); }
 
   if (payload?.type === 'blob.upload-completed') {
-    // Server-to-server callback from Vercel Blob (no session). It is signed with the
-    // token of the store that received the upload, so try each configured store.
-    for (const token of [privateToken(), publicToken()].filter(Boolean)) {
+    // Server-to-server callback from Vercel Blob (no session). Verify it against each connected
+    // store with whichever credential that store uses; nothing is stored here (the browser
+    // registers the upload itself), so this only acknowledges a genuine callback.
+    for (const store of [privateStore(), publicStore()].filter((x): x is BlobStoreCreds => !!x)) {
       try {
-        const res = await handleUpload({
-          token, request: c.req.raw, body: payload,
-          onBeforeGenerateToken: async () => { throw new Error('unexpected'); },
-          onUploadCompleted: async ({ blob }) => { console.log('[uploads] blob upload completed', blob.pathname); },
-        });
-        return c.json(res);
+        if (store.mode === 'token' && 'token' in store.auth) {
+          return c.json(await handleUpload({
+            token: store.auth.token, request: c.req.raw, body: payload as HandleUploadBody,
+            onBeforeGenerateToken: async () => { throw new Error('unexpected'); },
+            onUploadCompleted: async ({ blob }) => { console.log('[uploads] blob upload completed', blob.pathname); },
+          }));
+        }
+        if (store.mode === 'oidc' && store.webhookPublicKey) {
+          return c.json(await handleUploadPresigned({
+            webhookPublicKey: store.webhookPublicKey, request: c.req.raw, body: payload as HandleUploadPresignedBody,
+            getSignedToken: async () => { throw new Error('unexpected'); },
+            onUploadCompleted: async ({ blob }) => { console.log('[uploads] blob upload completed', blob.pathname); },
+          }));
+        }
       } catch { /* wrong store or bad signature: try the next */ }
     }
     throw badRequest('Invalid upload callback.');
   }
 
-  if (payload?.type !== 'blob.generate-client-token') throw badRequest('Unknown upload request.');
   const user = c.get('user');
   if (!user) throw unauthorized();
   if (user.mustChangePassword) throw forbidden('Please change your temporary password first.');
   assertUploadsAvailable();
   if (storageProvider() !== 'blob') throw badRequest('This server stores uploads locally. Upload with POST /api/uploads/local instead.');
 
-  let kind: UploadKind = 'attachment';
-  try {
-    const parsed = JSON.parse(payload.payload?.clientPayload || '{}') as { kind?: string };
-    if (parsed.kind === 'image') kind = 'image';
-  } catch { /* default attachment */ }
+  // ---- token-less store: presigned upload URL, signed with this deployment's OIDC identity
+  if (payload?.type === 'blob.generate-presigned-url') {
+    const kind = kindFromPayload(payload.payload?.clientPayload);
+    const store = (kind === 'image' ? publicStore() : null) ?? privateStore();
+    if (!store || store.mode !== 'oidc' || !('storeId' in store.auth)) {
+      throw badRequest('This upload method needs a Blob store connected without a read-write token. Reload the page and try again.');
+    }
+    const pathname = String(payload.payload?.pathname || '');
+    if (!PATHNAME_RE.test(pathname) || !pathname.startsWith(kind === 'image' ? 'images/' : 'attachments/')) {
+      throw badRequest('Invalid upload file name.');
+    }
+    const allowedContentTypes = kind === 'image' ? IMAGE_TYPES : undefined;
+    const maximumSizeInBytes = maxBytesFor(kind);
+    const storeId = store.auth.storeId;
+    try {
+      const res = await handleUploadPresigned({
+        // Required by the SDK even though we do not ask Vercel for a completion callback.
+        webhookPublicKey: store.webhookPublicKey || 'not-used',
+        request: c.req.raw,
+        body: payload,
+        getSignedToken: async (pathnameToSign) => {
+          const token = await issueSignedToken({
+            storeId,
+            pathname: pathnameToSign,
+            operations: ['put'],
+            allowedContentTypes,
+            maximumSizeInBytes,
+            validUntil: Date.now() + 15 * 60 * 1000,
+          });
+          return { token, urlOptions: { allowedContentTypes, maximumSizeInBytes, addRandomSuffix: false, allowOverwrite: false } };
+        },
+      });
+      return c.json(res);
+    } catch (err) {
+      console.error('[uploads] presigned upload could not be issued', err);
+      throw badRequest('Could not start the upload: Blob storage did not accept this deployment\'s credentials. '
+        + 'Check that the Blob store is connected to this project for this environment, then redeploy.');
+    }
+  }
 
-  const usePublic = kind === 'image' && !!publicToken();
+  // ---- read-write token store: classic client token
+  if (payload?.type !== 'blob.generate-client-token') throw badRequest('Unknown upload request.');
+  const kind = kindFromPayload(payload.payload?.clientPayload);
+  const store = (kind === 'image' ? publicStore() : null) ?? privateStore();
+  if (!store || !('token' in store.auth)) {
+    throw badRequest('This Blob store is connected without a read-write token. Reload the page to use the newer upload method.');
+  }
+  const token = store.auth.token;
   try {
     const res = await handleUpload({
-      token: usePublic ? publicToken() : privateToken(),
+      token,
       request: c.req.raw,
       body: payload,
       onBeforeGenerateToken: async () => ({
@@ -105,7 +169,9 @@ r.post('/register', async (c) => {
 
   let size = b.size; let contentType = b.contentType;
   try {
-    const meta = await head(b.url, { token: store === 'public' ? publicToken() : privateToken() });
+    const creds = store === 'public' ? publicStore() : privateStore();
+    if (!creds) throw new Error('store not connected');
+    const meta = await head(b.url, creds.auth);
     size = meta.size; contentType = meta.contentType || contentType;
   } catch {
     throw badRequest('The uploaded file could not be found in storage. Please upload it again.');

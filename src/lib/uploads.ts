@@ -91,10 +91,11 @@ function uploadLocal(file: Blob, kind: UploadKind, filename: string, contentType
 }
 
 async function uploadBlob(file: Blob, kind: UploadKind, filename: string, contentType: string, cfg: UploadConfig, opts: UploadOptions): Promise<UploadRef> {
-  const { upload } = await import('@vercel/blob/client');
+  const { upload, uploadPresigned } = await import('@vercel/blob/client');
   // In-body images go to the public store (mail clients fetch them); attachments stay private.
   const access = kind === 'image' && cfg.publicImages ? 'public' : 'private';
-  const blob = await upload(`${kind === 'image' ? 'images' : 'attachments'}/${filename}`, file, {
+  const folder = kind === 'image' ? 'images' : 'attachments';
+  const common = {
     access,
     handleUploadUrl: '/api/uploads/blob-token',
     clientPayload: JSON.stringify({ kind }),
@@ -102,8 +103,13 @@ async function uploadBlob(file: Blob, kind: UploadKind, filename: string, conten
     contentType,
     multipart: file.size > 8 * 1024 * 1024,
     abortSignal: opts.signal,
-    onUploadProgress: opts.onProgress ? p => opts.onProgress!({ loaded: p.loaded, total: p.total }) : undefined,
-  });
+    onUploadProgress: opts.onProgress ? (p: { loaded: number; total: number }) => opts.onProgress!({ loaded: p.loaded, total: p.total }) : undefined,
+  } as const;
+  // Token-less stores (Vercel OIDC) use presigned URLs. The server signs one exact pathname, so
+  // the browser makes it unique itself (a random folder) instead of asking for a random suffix.
+  const blob = cfg.blobUploadMode === 'presigned'
+    ? await uploadPresigned(`${folder}/${crypto.randomUUID()}/${filename}`, file, common)
+    : await upload(`${folder}/${filename}`, file, common);
   const req: RegisterUploadRequest = { kind, url: blob.url, filename, contentType, size: file.size };
   const res = await api.post<{ upload: UploadRef }>('/uploads/register', req, { signal: opts.signal });
   return res.upload;
