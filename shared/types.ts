@@ -8,7 +8,6 @@ export type EditorMode = 'rich' | 'html';
 export type JobMode = 'personal' | 'bcc_broadcast';
 export type JobStatus = 'queued' | 'sending' | 'paused' | 'completed' | 'cancelled';
 export type MessageStatus = 'queued' | 'sending' | 'sent' | 'failed' | 'skipped';
-export type TemplateVisibility = 'private' | 'shared_all' | 'shared_users';
 
 /** Error body for every non-2xx response: `{ error: string, code?: string, details?: unknown }`. */
 export interface ApiErrorBody { error: string; code?: string; details?: unknown }
@@ -102,22 +101,23 @@ export interface AuditEntry {
 }
 
 // ------------------------------------------------------------------ templates
-// GET    /api/templates               -> { templates: TemplateSummary[] }  (own + shared with me)
+// Every template is visible to every signed-in user, whoever created it (admin or sender).
+// Anyone can use or duplicate any template; only its creator edits it; the creator or an admin deletes it.
+// GET    /api/templates               -> { templates: TemplateSummary[] }  (all templates)
 // GET    /api/templates/:id           -> { template: Template }
 // POST   /api/templates               SaveTemplateRequest -> { template: Template }
-// PUT    /api/templates/:id           SaveTemplateRequest -> { template: Template }   (owner only)
-// DELETE /api/templates/:id           -> { ok: true }                                 (owner or admin)
-// POST   /api/templates/:id/duplicate -> { template: Template }                       (copy becomes caller's private template)
-// PUT    /api/templates/:id/share     { visibility, userIds?: string[] } -> { template: Template }  (admin only)
+// PUT    /api/templates/:id           SaveTemplateRequest -> { template: Template }   (creator only)
+// DELETE /api/templates/:id           -> { ok: true }                                 (creator or admin)
+// POST   /api/templates/:id/duplicate -> { template: Template }                       (the copy belongs to the caller)
 // POST   /api/templates/import        { templates: SaveTemplateRequest[] } -> { created: number }
 export interface TemplateSummary {
   id: string; name: string; category: string | null; subject: string; theme: ThemeId;
-  editorMode: EditorMode; visibility: TemplateVisibility; ownerId: string; ownerName: string;
+  editorMode: EditorMode; ownerId: string; ownerName: string;
   isOwner: boolean; defaultSenderAccountId: string | null; updatedAt: string;
 }
 export interface Template extends TemplateSummary {
   preheader: string; docJson: unknown | null; html: string; text: string | null;
-  includeSignature: boolean; sharedUserIds: string[];
+  includeSignature: boolean;
 }
 export interface SaveTemplateRequest {
   name: string; category?: string | null; subject: string; preheader?: string;

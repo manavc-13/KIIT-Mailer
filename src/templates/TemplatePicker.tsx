@@ -46,7 +46,7 @@ function Item({ t, selected, loading, onSelect }: {
   );
 }
 
-/** Searchable dropdown of the user's own + shared templates, grouped (My templates / Shared with me). */
+/** Searchable dropdown of every template, grouped (My templates / By others). */
 export function TemplatePicker({ value, onPick, className, disabled }: TemplatePickerProps) {
   const qc = useQueryClient();
   const { data, isLoading, isError } = useTemplates();
@@ -117,7 +117,7 @@ export function TemplatePicker({ value, onPick, className, disabled }: TemplateP
                   </CommandGroup>
                 )}
                 {shared.length > 0 && (
-                  <CommandGroup heading="Shared with me">
+                  <CommandGroup heading="By others">
                     {shared.map(t => (
                       <Item key={t.id} t={t} selected={t.id === value} loading={loadingId === t.id} onSelect={() => pick(t)} />
                     ))}

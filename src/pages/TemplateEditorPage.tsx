@@ -88,7 +88,7 @@ export default function TemplateEditorPage() {
         <PageHeader title="Template not found" />
         <PageBody>
           <p className="text-sm text-muted-foreground">
-            {notFound ? 'This template does not exist, or it has not been shared with you.' : `Could not load the template: ${errorMessage(detail.error)}`}
+            {notFound ? 'This template does not exist. It may have been deleted.' : `Could not load the template: ${errorMessage(detail.error)}`}
           </p>
           <Button asChild variant="outline" className="mt-4"><Link to="/templates"><ArrowLeft /> Back to templates</Link></Button>
         </PageBody>
@@ -101,7 +101,7 @@ export default function TemplateEditorPage() {
   return <Editor key={id ?? 'new'} template={detail.data ?? null} />;
 }
 
-/** Shared templates can be used or copied, but only their owner edits them. */
+/** Every template is visible to everyone, but only its creator edits it; others can use or copy it. */
 function ReadOnlyNotice({ template, onDuplicated }: { template: Template; onDuplicated: (t: Template) => void }) {
   const [busy, setBusy] = useState(false);
   const qc = useQueryClient();
@@ -120,12 +120,12 @@ function ReadOnlyNotice({ template, onDuplicated }: { template: Template; onDupl
   }
   return (
     <>
-      <PageHeader title={template.name} description={`Shared by ${template.ownerName}`} />
+      <PageHeader title={template.name} description={`Created by ${template.ownerName}`} />
       <PageBody>
         <div className="max-w-xl rounded-lg border bg-card p-6">
-          <p className="flex items-center gap-2 font-medium"><Lock className="size-4 text-muted-foreground" /> This template is shared with you</p>
+          <p className="flex items-center gap-2 font-medium"><Lock className="size-4 text-muted-foreground" /> Created by {template.ownerName}</p>
           <p className="mt-2 text-sm text-muted-foreground">
-            Only {template.ownerName} can edit it. You can use it in Compose as it is, or make your own copy to edit.
+            Only {template.ownerName} can edit this template. You can use it in Compose as it is, or make your own copy to edit.
           </p>
           <div className="mt-5 flex flex-wrap gap-2">
             <Button onClick={duplicate} disabled={busy}>{busy ? <Loader2 className="animate-spin" /> : <Copy />} Duplicate to My templates</Button>

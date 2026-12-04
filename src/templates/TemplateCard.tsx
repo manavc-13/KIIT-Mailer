@@ -1,5 +1,5 @@
 // One template in the library grid: live thumbnail, details and actions.
-import { Copy, FilePen, MoreHorizontal, PencilLine, Send, Share2, Trash2, Users, Globe2, Lock } from 'lucide-react';
+import { Copy, FilePen, MoreHorizontal, PencilLine, Send, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -7,7 +7,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { TemplateSummary } from '../../shared/types';
-import { relativeTime, themeLabel, visibilityLabel } from './hooks';
+import { relativeTime, themeLabel } from './hooks';
 import { TemplateThumbnail } from './TemplateThumbnail';
 
 export interface CardActions {
@@ -16,13 +16,11 @@ export interface CardActions {
   onEdit: (t: TemplateSummary) => void;
   onDuplicate: (t: TemplateSummary) => void;
   onRename: (t: TemplateSummary) => void;
-  onShare: (t: TemplateSummary) => void;
   onDelete: (t: TemplateSummary) => void;
 }
 
 export function TemplateCard({ t, isAdmin, busy, ...a }: CardActions & { t: TemplateSummary; isAdmin: boolean; busy?: boolean }) {
   const canDelete = t.isOwner || isAdmin;
-  const VisIcon = t.visibility === 'shared_all' ? Globe2 : t.visibility === 'shared_users' ? Users : Lock;
   const updated = new Date(t.updatedAt);
 
   return (
@@ -61,7 +59,6 @@ export function TemplateCard({ t, isAdmin, busy, ...a }: CardActions & { t: Temp
               <DropdownMenuItem onSelect={() => a.onUse(t)}><Send /> Use in Compose</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => a.onDuplicate(t)} disabled={busy}><Copy /> Duplicate to My templates</DropdownMenuItem>
               {t.isOwner && <DropdownMenuItem onSelect={() => a.onRename(t)}><PencilLine /> Rename / category</DropdownMenuItem>}
-              {isAdmin && <DropdownMenuItem onSelect={() => a.onShare(t)}><Share2 /> Share…</DropdownMenuItem>}
               {canDelete && (
                 <>
                   <DropdownMenuSeparator />
@@ -80,13 +77,6 @@ export function TemplateCard({ t, isAdmin, busy, ...a }: CardActions & { t: Temp
           <Badge variant={t.isOwner ? 'secondary' : 'outline'} className="font-normal">
             {t.isOwner ? 'You' : t.ownerName}
           </Badge>
-          {t.visibility !== 'private' ? (
-            <Badge variant="outline" className="border-[color-mix(in_oklab,var(--gold)_45%,transparent)] bg-[var(--gold-soft)] font-normal text-[var(--accent-foreground)]">
-              <VisIcon /> Shared · {visibilityLabel(t.visibility)}
-            </Badge>
-          ) : t.isOwner ? (
-            <Badge variant="outline" className="font-normal text-muted-foreground"><Lock /> Private</Badge>
-          ) : null}
           <Badge variant="outline" className="font-normal text-muted-foreground">{themeLabel(t.theme)}</Badge>
           {t.editorMode === 'html' && <Badge variant="outline" className="font-mono text-[10.5px] font-normal text-muted-foreground">HTML</Badge>}
         </div>

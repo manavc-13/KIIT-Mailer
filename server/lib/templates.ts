@@ -1,7 +1,7 @@
 // Pure template helpers: the access rule, request validation and import naming.
 // No database or Node imports here, so unit tests can load this file without a DB.
 import { z } from 'zod';
-import type { Role, TemplateVisibility, ThemeId } from '../../shared/types.js';
+import type { Role, ThemeId } from '../../shared/types.js';
 
 export const THEME_IDS = ['heritage', 'meridian', 'letterhead', 'slate', 'plain'] as const satisfies readonly ThemeId[];
 export const MAX_NAME = 120;
@@ -11,43 +11,23 @@ export const MAX_IMPORT = 100;
 // ------------------------------------------------------------------ access rule
 
 export interface TemplateAccess {
-  /** Appears in the caller's default listing (GET /templates). */
-  listed: boolean;
-  /** May open it (GET /:id) and duplicate it. Admins may open any template. */
+  /** Listed and openable. Every signed-in user sees every template. */
   view: boolean;
-  /** May PUT the content. Owner only, admins included. */
+  /** May PUT the content: the creator only (admins included, for their own). */
   edit: boolean;
-  /** May DELETE. Owner or admin. */
+  /** May DELETE: the creator or an administrator. */
   delete: boolean;
-  /** May change visibility / share list. Admin only (any template). */
-  share: boolean;
-  /** Response includes `sharedUserIds`. Owner or admin. */
-  seeShares: boolean;
 }
 
 /**
  * The single source of truth for who may do what with a template.
- * A user sees their own templates, everything `shared_all`, and `shared_users`
- * templates whose share list contains them. Admins list the same set (plus
- * everything via `?scope=all`), may open, delete and share any template, but
- * can edit only their own.
+ * Templates are visible to everyone, whoever created them, so anyone can use or duplicate them.
+ * Only the creator edits a template, so nobody changes a template someone else relies on;
+ * administrators can also delete any template.
  */
-export function templateAccess(
-  t: { ownerId: string; visibility: TemplateVisibility },
-  viewer: { id: string; role: Role },
-  sharedWithViewer: boolean,
-): TemplateAccess {
+export function templateAccess(t: { ownerId: string }, viewer: { id: string; role: Role }): TemplateAccess {
   const owner = t.ownerId === viewer.id;
-  const admin = viewer.role === 'admin';
-  const listed = owner || t.visibility === 'shared_all' || (t.visibility === 'shared_users' && sharedWithViewer);
-  return {
-    listed,
-    view: listed || admin,
-    edit: owner,
-    delete: owner || admin,
-    share: admin,
-    seeShares: owner || admin,
-  };
+  return { view: true, edit: owner, delete: owner || viewer.role === 'admin' };
 }
 
 // ------------------------------------------------------------------ validation
@@ -76,13 +56,6 @@ export const saveTemplateSchema = z.object({
 });
 
 export type ValidSaveTemplate = z.output<typeof saveTemplateSchema>;
-
-export const shareSchema = z.object({
-  visibility: z.enum(['private', 'shared_all', 'shared_users'], { error: 'Visibility must be private, shared_all or shared_users.' }),
-  userIds: z.array(GUID).max(500).optional().default([]),
-}).refine(v => v.visibility !== 'shared_users' || v.userIds.length > 0, {
-  message: 'Choose at least one person to share with.', path: ['userIds'],
-});
 
 export const importSchema = z.object({
   templates: z.array(z.unknown(), { error: 'Expected { templates: [...] }.' })

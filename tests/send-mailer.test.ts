@@ -37,13 +37,21 @@ describe('buildMailOptions', () => {
   it('always sends from the account, with both parts, Message-ID and no X-Mailer', () => {
     const o = buildMailOptions({ sender, to: 'a@x.com', subject: 'S', html: '<p>x</p>', text: 'x' });
     expect(o.from).toEqual({ name: 'IQAC, "KIIT"', address: 'iqac@kiit.ac.in' });
-    expect(o.replyTo).toBe('office@kiit.ac.in');
+    expect(o.replyTo).toEqual(['office@kiit.ac.in']);
     expect(o.html).toBe('<p>x</p>');
     expect(o.text).toBe('x');
     expect(String(o.messageId)).toMatch(/^<[0-9a-f-]{36}@kiit\.ac\.in>$/);
     expect(o.date).toBeInstanceOf(Date);
     expect((o as { xMailer?: unknown }).xMailer).toBe(false);
     expect(o.headers).toEqual({});
+  });
+
+  it('puts every reply-to address of the account in the Reply-To header', () => {
+    const multi = { ...sender, replyTo: 'office@kiit.ac.in, dean@kiit.ac.in' };
+    expect(buildMailOptions({ sender: multi, to: 'a@x.com', subject: 'S', html: 'h', text: 't' }).replyTo)
+      .toEqual(['office@kiit.ac.in', 'dean@kiit.ac.in']);
+    expect(buildMailOptions({ sender: { ...sender, replyTo: null }, to: 'a@x.com', subject: 'S', html: 'h', text: 't' }).replyTo)
+      .toBeUndefined();
   });
   it('adds List-Unsubscribe with one-click when enabled', () => {
     const o = buildMailOptions({ sender, to: 'a@x.com', subject: 'S', html: 'h', text: 't', unsubscribe: true, unsubscribeUrl: 'https://mailer.example/u/abc' });

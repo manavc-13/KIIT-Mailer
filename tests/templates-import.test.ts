@@ -46,10 +46,10 @@ describe('legacy (v1) import mapping', () => {
 
 const sample: Template = {
   id: '00000000-0000-4000-8000-000000000001', name: 'Invitation', category: 'Events', subject: 'You are invited',
-  theme: 'heritage', editorMode: 'rich', visibility: 'shared_all', ownerId: 'u1', ownerName: 'Owner', isOwner: true,
+  theme: 'heritage', editorMode: 'rich', ownerId: 'u1', ownerName: 'Owner', isOwner: true,
   defaultSenderAccountId: null, updatedAt: '2026-11-01T00:00:00.000Z', preheader: 'Join us',
   docJson: { type: 'doc', content: [{ type: 'paragraph' }] }, html: '<p>Hello {Name}</p>', text: null,
-  includeSignature: true, sharedUserIds: ['u2'],
+  includeSignature: true,
 };
 
 describe('v2 export / import', () => {
@@ -63,7 +63,7 @@ describe('v2 export / import', () => {
     expect(back.templates[0]).toEqual(templateToRequest(sample));
     // Server-only fields never leak into the export.
     expect(Object.keys(back.templates[0])).not.toContain('id');
-    expect(Object.keys(back.templates[0])).not.toContain('sharedUserIds');
+    expect(Object.keys(back.templates[0])).not.toContain('ownerId');
   });
 
   it('normalises unknown themes and modes in v2 files', () => {

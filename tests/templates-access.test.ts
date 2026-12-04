@@ -1,37 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import {
-  copyName, MAX_HTML_BYTES, parseImportItem, resolveImportNames, saveTemplateSchema, shareSchema, templateAccess,
+  copyName, MAX_HTML_BYTES, parseImportItem, resolveImportNames, saveTemplateSchema, templateAccess,
 } from '../server/lib/templates';
-import type { TemplateVisibility } from '../shared/types';
 
 const owner = { id: 'owner', role: 'sender' as const };
 const other = { id: 'other', role: 'sender' as const };
 const admin = { id: 'admin', role: 'admin' as const };
-const tpl = (visibility: TemplateVisibility) => ({ ownerId: 'owner', visibility });
+const tpl = { ownerId: 'owner' };
 
-describe('templateAccess (visibility rule)', () => {
-  it('owner can do everything except share (unless admin)', () => {
-    for (const v of ['private', 'shared_all', 'shared_users'] as const) {
-      expect(templateAccess(tpl(v), owner, false)).toEqual({
-        listed: true, view: true, edit: true, delete: true, share: false, seeShares: true,
-      });
-    }
+describe('templateAccess (everyone sees every template)', () => {
+  it('every user can see every template', () => {
+    expect(templateAccess(tpl, owner).view).toBe(true);
+    expect(templateAccess(tpl, other).view).toBe(true);
+    expect(templateAccess(tpl, admin).view).toBe(true);
   });
 
-  it('other users: private hidden, shared_all listed, shared_users only when in the share list', () => {
-    expect(templateAccess(tpl('private'), other, false).view).toBe(false);
-    expect(templateAccess(tpl('private'), other, true).view).toBe(false); // stale share row does not leak a private template
-    expect(templateAccess(tpl('shared_all'), other, false)).toMatchObject({ listed: true, view: true, edit: false, delete: false, share: false, seeShares: false });
-    expect(templateAccess(tpl('shared_users'), other, false)).toMatchObject({ listed: false, view: false });
-    expect(templateAccess(tpl('shared_users'), other, true)).toMatchObject({ listed: true, view: true, edit: false, delete: false });
-  });
-
-  it("admins list like everyone else, but may open, delete and share any template; never edit others'", () => {
-    const a = templateAccess(tpl('private'), admin, false);
-    expect(a).toEqual({ listed: false, view: true, edit: false, delete: true, share: true, seeShares: true });
-    expect(templateAccess(tpl('shared_all'), admin, false).listed).toBe(true);
-    expect(templateAccess({ ownerId: 'admin', visibility: 'private' }, admin, false))
-      .toEqual({ listed: true, view: true, edit: true, delete: true, share: true, seeShares: true });
+  it('only the creator edits; the creator or an admin deletes', () => {
+    expect(templateAccess(tpl, owner)).toEqual({ view: true, edit: true, delete: true });
+    expect(templateAccess(tpl, other)).toEqual({ view: true, edit: false, delete: false });
+    expect(templateAccess(tpl, admin)).toEqual({ view: true, edit: false, delete: true });
+    expect(templateAccess({ ownerId: 'admin' }, admin)).toEqual({ view: true, edit: true, delete: true });
   });
 });
 
@@ -68,9 +56,5 @@ describe('save validation', () => {
   it('names the failing template in import errors', () => {
     const r = parseImportItem({ ...ok, name: 'Bad', theme: 'neon' }, 2);
     expect(r).toEqual({ ok: false, error: expect.stringMatching(/^Template 3 \("Bad"\): Theme/) });
-  });
-  it('share requires people for shared_users', () => {
-    expect(shareSchema.safeParse({ visibility: 'shared_users', userIds: [] }).success).toBe(false);
-    expect(shareSchema.safeParse({ visibility: 'shared_all' }).success).toBe(true);
   });
 });

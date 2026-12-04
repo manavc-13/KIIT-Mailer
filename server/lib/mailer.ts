@@ -11,7 +11,7 @@ import nodemailer, { type Transporter } from 'nodemailer';
 import type SMTPTransport from 'nodemailer/lib/smtp-transport/index.js';
 import type Mail from 'nodemailer/lib/mailer/index.js';
 import { open } from './crypto.js';
-import { encodedSize } from '../../shared/text.js';
+import { encodedSize, parseEmailList } from '../../shared/text.js';
 import type { SenderRow } from './access.js';
 
 export const GMAIL_MAX_MESSAGE_BYTES = 25 * 1024 * 1024; // Gmail / Workspace hard cap (encoded)
@@ -133,7 +133,8 @@ export function buildMailOptions(input: BuildMailInput): Mail.Options {
     to: input.to,
     cc: input.cc || undefined,
     bcc: input.bcc || undefined,
-    replyTo: sender.replyTo || undefined,
+    // A sender account may have several reply-to addresses ("a@x, b@y"); all go in the header.
+    replyTo: sender.replyTo ? parseEmailList(sender.replyTo) : undefined,
     subject: input.subject,
     html: input.html,
     text: input.text,

@@ -15,7 +15,7 @@ import { audit } from './audit.js';
 import { seal } from './crypto.js';
 import type { SenderRow } from './access.js';
 import { decryptAppPassword, normalizeAppPassword, verifySmtpLogin } from './senders.js';
-import { isKiitEmail, isValidEmail } from '../../shared/text.js';
+import { MAX_REPLY_TO, isKiitEmail, isValidEmail, parseReplyTo } from '../../shared/text.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -23,9 +23,14 @@ const KiitEmail = z.string().trim().toLowerCase().max(320)
   .refine(isValidEmail, 'Enter a valid email address.')
   .refine(isKiitEmail, 'Sender accounts must be @kiit.ac.in addresses.');
 const DisplayName = z.string().trim().min(1, 'Enter a display name.').max(120, 'Keep the display name under 120 characters.');
-const ReplyTo = z.string().trim().toLowerCase().max(320)
-  .refine(v => v === '' || isValidEmail(v), 'Enter a valid reply-to address, or leave it empty.')
-  .transform(v => v || null)
+/** One or more Reply-To addresses ("a@x, b@y"); stored normalized, or null when empty. */
+const ReplyTo = z.string().max(4000, 'The reply-to list is too long.')
+  .superRefine((v, ctx) => {
+    const { addresses, invalid } = parseReplyTo(v);
+    if (invalid.length) ctx.addIssue({ code: 'custom', message: `Not a valid reply-to address: ${invalid.slice(0, 3).join(', ')}.` });
+    else if (addresses.length > MAX_REPLY_TO) ctx.addIssue({ code: 'custom', message: `Add at most ${MAX_REPLY_TO} reply-to addresses.` });
+  })
+  .transform(v => parseReplyTo(v).value)
   .nullable();
 const DailyLimit = z.number().int('The daily limit must be a whole number.').min(1, 'The daily limit must be at least 1.')
   .max(2000, 'Google Workspace accounts can send to at most 2,000 recipients a day.');

@@ -32,6 +32,7 @@ import { ADMIN_SENDERS_KEY, MANAGED_SENDERS_KEY, useAdminSenders, useAdminUsers,
 import { useAuth } from '@/lib/auth';
 import { formatDateTime, relativeTime } from '@/admin/format';
 import { themeLabel, themeOptions } from '@/admin/themes';
+import { MAX_REPLY_TO, parseReplyTo } from '../../../shared/text';
 import type {
   AdminUser, CreateSenderRequest, ManagedSenderAccount, SenderAccountAdmin, ThemeId, UpdateSenderRequest,
 } from '../../../shared/types';
@@ -42,6 +43,19 @@ const LIST_KEY: Record<SendersScope, readonly string[]> = { admin: ADMIN_SENDERS
 const isAdminView = (s: ManagedSenderAccount): s is SenderAccountAdmin => 'userIds' in s;
 
 const KIIT_SUFFIX = '@kiit.ac.in';
+
+/** Inline hint for the Reply-to field: what is wrong, or how to enter several addresses. */
+function replyToHint(raw: string): string {
+  const { addresses, invalid } = parseReplyTo(raw);
+  if (invalid.length) return `Not a valid email address: ${invalid.slice(0, 3).join(', ')}`;
+  if (addresses.length > MAX_REPLY_TO) return `Add at most ${MAX_REPLY_TO} reply-to addresses.`;
+  if (addresses.length > 1) return `Replies go to all ${addresses.length} addresses instead of the account itself.`;
+  return 'Replies go here instead of the account itself. Separate several addresses with commas.';
+}
+const replyToInvalid = (raw: string) => {
+  const { addresses, invalid } = parseReplyTo(raw);
+  return invalid.length > 0 || addresses.length > MAX_REPLY_TO;
+};
 const cleanAppPassword = (v: string) => v.replace(/\s+/g, '');
 const appPasswordShapeOk = (v: string) => /^[a-zA-Z]{16}$/.test(cleanAppPassword(v));
 
@@ -188,10 +202,11 @@ function AddSenderDialog({ scope, open, onOpenChange }: { scope: SendersScope; o
     setError(null);
     const limit = Number(dailyLimit);
     if (!displayName.trim()) return setError('Enter a display name. Recipients see it as the sender’s name.');
+    if (replyToInvalid(replyTo)) return setError(replyToHint(replyTo) as string);
     if (!Number.isInteger(limit) || limit < 1 || limit > 2000) return setError('The daily limit must be a whole number from 1 to 2,000.');
     if (!passed) return setError('Test the connection first. The account can be saved once Gmail accepts the App Password.');
     create.mutate({
-      email: email.trim().toLowerCase(), displayName: displayName.trim(), replyTo: replyTo.trim() || null,
+      email: email.trim().toLowerCase(), displayName: displayName.trim(), replyTo: parseReplyTo(replyTo).value,
       appPassword, dailyLimit: limit, defaultTheme: theme,
     });
   }
@@ -215,8 +230,9 @@ function AddSenderDialog({ scope, open, onOpenChange }: { scope: SendersScope; o
             <Field id="as-name" label="Display name" hint="Shown to recipients, e.g. “IQAC, KIIT”.">
               <Input id="as-name" value={displayName} onChange={e => setDisplayName(e.target.value)} maxLength={120} aria-describedby="as-name-hint" />
             </Field>
-            <Field id="as-reply" label="Reply-to (optional)" hint="Replies go here instead of the account itself.">
-              <Input id="as-reply" type="email" value={replyTo} onChange={e => setReplyTo(e.target.value)} aria-describedby="as-reply-hint" />
+            <Field id="as-reply" label="Reply-to (optional)" hint={replyToHint(replyTo)}>
+              <Input id="as-reply" type="text" inputMode="email" autoComplete="off" value={replyTo} onChange={e => setReplyTo(e.target.value)}
+                placeholder="e.g. iqac@kiit.ac.in, office@kiit.ac.in" aria-invalid={replyToInvalid(replyTo) || undefined} aria-describedby="as-reply-hint" />
             </Field>
             <Field id="as-limit" label="Daily recipient limit" hint="Google Workspace allows up to 2,000 recipients a day per account.">
               <Input id="as-limit" type="number" min={1} max={2000} value={dailyLimit} onChange={e => setDailyLimit(e.target.value)} aria-describedby="as-limit-hint" />
@@ -300,12 +316,13 @@ function EditSenderDialog({ scope, sender, onClose }: { scope: SendersScope; sen
     setError(null);
     const limit = Number(dailyLimit);
     if (!displayName.trim()) return setError('Enter a display name.');
+    if (replyToInvalid(replyTo)) return setError(replyToHint(replyTo) as string);
     if (!Number.isInteger(limit) || limit < 1 || limit > 2000) return setError('The daily limit must be a whole number from 1 to 2,000.');
     if (rotating && !rotationPassed) return setError('Test the new App Password before saving, or clear the field to keep the current one.');
 
     const req: UpdateSenderRequest = {};
     if (displayName.trim() !== sender.displayName) req.displayName = displayName.trim();
-    if ((replyTo.trim() || null) !== sender.replyTo) req.replyTo = replyTo.trim() || null;
+    if (parseReplyTo(replyTo).value !== sender.replyTo) req.replyTo = parseReplyTo(replyTo).value;
     if (limit !== sender.dailyLimit) req.dailyLimit = limit;
     if (theme !== sender.defaultTheme) req.defaultTheme = theme;
     if (scope === 'admin' && enabled === sender.disabled) req.disabled = !enabled;
@@ -340,8 +357,9 @@ function EditSenderDialog({ scope, sender, onClose }: { scope: SendersScope; sen
               <Field id="es-name" label="Display name">
                 <Input id="es-name" value={displayName} onChange={e => setDisplayName(e.target.value)} maxLength={120} />
               </Field>
-              <Field id="es-reply" label="Reply-to (optional)">
-                <Input id="es-reply" type="email" value={replyTo} onChange={e => setReplyTo(e.target.value)} />
+              <Field id="es-reply" label="Reply-to (optional)" hint={replyToHint(replyTo)}>
+                <Input id="es-reply" type="text" inputMode="email" autoComplete="off" value={replyTo} onChange={e => setReplyTo(e.target.value)}
+                  placeholder="e.g. iqac@kiit.ac.in, office@kiit.ac.in" aria-invalid={replyToInvalid(replyTo) || undefined} aria-describedby="es-reply-hint" />
               </Field>
               <Field id="es-limit" label="Daily recipient limit" hint={`${sender.usedToday.toLocaleString('en-IN')} used today. Maximum 2,000.`}>
                 <Input id="es-limit" type="number" min={1} max={2000} value={dailyLimit} onChange={e => setDailyLimit(e.target.value)} aria-describedby="es-limit-hint" />
@@ -486,7 +504,7 @@ function SenderCard({ scope, sender, users, onEdit }: {
           </div>
           <div>
             <dt className="text-xs uppercase tracking-wide text-muted-foreground">Reply-to</dt>
-            <dd className="mt-0.5 truncate">{sender.replyTo ?? <span className="text-muted-foreground">Same as account</span>}</dd>
+            <dd className="mt-0.5 break-words">{sender.replyTo ?? <span className="text-muted-foreground">Same as account</span>}</dd>
           </div>
           <div>
             <dt className="text-xs uppercase tracking-wide text-muted-foreground">Signature</dt>

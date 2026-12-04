@@ -19,12 +19,12 @@ import {
 } from '@/components/ui/dropdown-menu';
 import type { Template, TemplateSummary } from '../../shared/types';
 import {
-  TemplateCard, RenameDialog, ShareDialog, DeleteDialog, ImportDialog, type PendingImport,
+  TemplateCard, RenameDialog, DeleteDialog, ImportDialog, type PendingImport,
   buildExport, parseImport, parseImportText, LEGACY_STORAGE_KEY,
-  categoriesOf, fetchTemplate, primeTemplate, useAllTemplates, useTemplates,
+  categoriesOf, fetchTemplate, primeTemplate, useTemplates,
 } from '@/templates';
 
-type TabId = 'all' | 'mine' | 'shared' | 'sharedByMe' | 'everyone';
+type TabId = 'all' | 'mine' | 'others';
 const ALL = '__all__';
 const NONE = '__none__';
 
@@ -53,17 +53,18 @@ function EmptyState({ tab, filtered, onNew, onImportBrowser, onClear }: {
     title = 'No templates match';
     body = 'Try a different search or category.';
     actions = <Button variant="outline" onClick={onClear}><X /> Clear filters</Button>;
-  } else if (tab === 'shared') {
-    title = 'Nothing shared with you yet';
-    body = 'When an administrator shares a template with you or with everyone, it appears here. You can use it as it is or duplicate it to make your own version.';
-  } else if (tab === 'sharedByMe') {
-    title = 'You have not shared any templates';
-    body = 'Open the menu on one of your templates and choose “Share…” to make it available to everyone or to chosen people.';
+  } else if (tab === 'others') {
+    title = 'No templates by others yet';
+    body = 'Templates your colleagues create appear here automatically. You can use them as they are or duplicate them to make your own version.';
+  } else if (tab === 'mine') {
+    title = 'You have not created any templates yet';
+    body = 'Use New template to build one. Every template you create is visible to all KIIT Mailer users.';
+    actions = <Button onClick={onNew}><Plus /> New template</Button>;
   } else {
     title = 'No templates yet';
     body = (
       <>
-        Write a mail in Compose and choose <span className="font-medium text-foreground">Save as template</span> to reuse it later.
+        Use <span className="font-medium text-foreground">New template</span> to build one; everyone in KIIT Mailer will be able to use it.
         If you used the previous KIIT Mailer in this browser, you can bring those templates across.
       </>
     );
@@ -93,13 +94,10 @@ export default function TemplatesPage() {
   const [tab, setTab] = useState<TabId>('all');
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<string>(ALL);
-  const mineQ = useTemplates();
-  const everyoneQ = useAllTemplates(isAdmin && tab === 'everyone');
-  const q = tab === 'everyone' ? everyoneQ : mineQ;
+  const q = useTemplates();
   const list = q.data;
 
   const [renaming, setRenaming] = useState<TemplateSummary | null>(null);
-  const [sharing, setSharing] = useState<TemplateSummary | null>(null);
   const [deleting, setDeleting] = useState<TemplateSummary | null>(null);
   const [pendingImport, setPendingImport] = useState<PendingImport | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -107,14 +105,9 @@ export default function TemplatesPage() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const counts = useMemo(() => {
-    const l = mineQ.data ?? [];
-    return {
-      all: l.length,
-      mine: l.filter(t => t.isOwner).length,
-      shared: l.filter(t => !t.isOwner).length,
-      sharedByMe: l.filter(t => t.isOwner && t.visibility !== 'private').length,
-    };
-  }, [mineQ.data]);
+    const l = list ?? [];
+    return { all: l.length, mine: l.filter(t => t.isOwner).length, others: l.filter(t => !t.isOwner).length };
+  }, [list]);
 
   const categories = useMemo(() => categoriesOf(list), [list]);
   const hasUncategorised = (list ?? []).some(t => !t.category?.trim());
@@ -123,8 +116,7 @@ export default function TemplatesPage() {
     const needle = search.trim().toLowerCase();
     return (list ?? []).filter((t) => {
       if (tab === 'mine' && !t.isOwner) return false;
-      if (tab === 'shared' && t.isOwner) return false;
-      if (tab === 'sharedByMe' && !(t.isOwner && t.visibility !== 'private')) return false;
+      if (tab === 'others' && t.isOwner) return false;
       if (category === NONE && t.category?.trim()) return false;
       if (category !== ALL && category !== NONE && (t.category ?? '').trim().toLowerCase() !== category.toLowerCase()) return false;
       if (!needle) return true;
@@ -156,7 +148,7 @@ export default function TemplatesPage() {
   }
 
   async function onExport() {
-    const mine = (mineQ.data ?? []).filter(t => t.isOwner);
+    const mine = (list ?? []).filter(t => t.isOwner);
     if (!mine.length) { toast.info('You have no templates of your own to export yet.'); return; }
     setExporting(true);
     try {
@@ -209,7 +201,7 @@ export default function TemplatesPage() {
     <>
       <PageHeader
         title="Templates"
-        description="Reusable mail for you and your colleagues. Shared templates can be used or duplicated; only their owner can edit them."
+        description="Every template is visible to everyone in KIIT Mailer. Anyone can use or duplicate a template; only the person who created it can edit it."
         actions={(
           <>
             <DropdownMenu>
@@ -235,9 +227,7 @@ export default function TemplatesPage() {
             <TabsList>
               <TabsTrigger value="all">All <span className="text-xs text-muted-foreground">{counts.all}</span></TabsTrigger>
               <TabsTrigger value="mine">My templates <span className="text-xs text-muted-foreground">{counts.mine}</span></TabsTrigger>
-              <TabsTrigger value="shared">Shared with me <span className="text-xs text-muted-foreground">{counts.shared}</span></TabsTrigger>
-              {isAdmin && <TabsTrigger value="sharedByMe">Shared by me <span className="text-xs text-muted-foreground">{counts.sharedByMe}</span></TabsTrigger>}
-              {isAdmin && <TabsTrigger value="everyone" title="Every template in the system, including other users' private ones">All users</TabsTrigger>}
+              <TabsTrigger value="others">By others <span className="text-xs text-muted-foreground">{counts.others}</span></TabsTrigger>
             </TabsList>
           </Tabs>
           <div className="flex flex-1 flex-col gap-2 sm:flex-row lg:justify-end">
@@ -265,12 +255,6 @@ export default function TemplatesPage() {
           </div>
         </div>
 
-        {tab === 'everyone' && (
-          <p className="mb-4 rounded-md border border-[color-mix(in_oklab,var(--gold)_40%,var(--border))] bg-[var(--gold-soft)] px-3 py-2 text-sm text-[var(--accent-foreground)]">
-            Administrator view: every template in the system, including other users’ private ones. You can share or delete them, but only their owners can edit them.
-          </p>
-        )}
-
         {q.isLoading ? (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-5" aria-busy="true" aria-label="Loading templates">
             {Array.from({ length: 6 }).map((_, i) => (
@@ -295,7 +279,7 @@ export default function TemplatesPage() {
               {shown.map(t => (
                 <TemplateCard
                   key={t.id} t={t} isAdmin={isAdmin} busy={busyId === t.id}
-                  onUse={onUse} onEdit={onEdit} onDuplicate={onDuplicate} onRename={setRenaming} onShare={setSharing} onDelete={setDeleting}
+                  onUse={onUse} onEdit={onEdit} onDuplicate={onDuplicate} onRename={setRenaming} onDelete={setDeleting}
                 />
               ))}
             </div>
@@ -304,7 +288,6 @@ export default function TemplatesPage() {
       </PageBody>
 
       <RenameDialog target={renaming} onOpenChange={o => !o && setRenaming(null)} />
-      <ShareDialog target={sharing} onOpenChange={o => !o && setSharing(null)} />
       <DeleteDialog target={deleting} onOpenChange={o => !o && setDeleting(null)} />
       <ImportDialog pending={pendingImport} onOpenChange={o => !o && setPendingImport(null)} />
     </>

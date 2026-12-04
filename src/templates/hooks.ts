@@ -1,20 +1,10 @@
 // Template data access for the library page, picker and save dialog.
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { useAuth } from '@/lib/auth';
-import type { AdminUser, Template, TemplateSummary, ThemeId } from '../../shared/types';
+import type { Template, TemplateSummary, ThemeId } from '../../shared/types';
 import { THEMES } from '../../shared/themes';
 
 export { useTemplates } from '@/lib/queries';
-
-/** All templates in the system (admin only; GET /templates?scope=all). */
-export function useAllTemplates(enabled: boolean) {
-  return useQuery({
-    queryKey: ['templates', 'scope-all'],
-    queryFn: async () => (await api.get<{ templates: TemplateSummary[] }>('/templates?scope=all')).templates,
-    enabled,
-  });
-}
 
 /**
  * Full template detail. Keyed by updatedAt (outside the ['templates'] prefix) so
@@ -50,26 +40,12 @@ export function useInvalidateTemplates() {
   return () => qc.invalidateQueries({ queryKey: ['templates'] });
 }
 
-/** Users for the admin share dialog. */
-export function useAdminUsers(enabled: boolean) {
-  const { isAdmin } = useAuth();
-  return useQuery({
-    queryKey: ['admin', 'users'],
-    queryFn: async () => (await api.get<{ users: AdminUser[] }>('/admin/users')).users,
-    enabled: enabled && isAdmin,
-  });
-}
-
 const FALLBACK_THEME_LABELS: Record<ThemeId, string> = {
   heritage: 'Heritage', meridian: 'Meridian', letterhead: 'Letterhead', slate: 'Slate', plain: 'Plain',
 };
 
 export function themeLabel(id: ThemeId): string {
   return THEMES.find(t => t.id === id)?.label ?? FALLBACK_THEME_LABELS[id] ?? id;
-}
-
-export function visibilityLabel(v: TemplateSummary['visibility']): string {
-  return v === 'shared_all' ? 'Everyone' : v === 'shared_users' ? 'Specific people' : 'Private';
 }
 
 /** Distinct, sorted categories. */

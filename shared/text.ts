@@ -40,6 +40,20 @@ export function hasValidEmailList(value: unknown): boolean {
   return emails.length > 0 && invalidEmails(value).length === 0;
 }
 
+/** Most Reply-To addresses allowed on one sender account. */
+export const MAX_REPLY_TO = 10;
+
+/**
+ * Parses a Reply-To list typed by a person: addresses separated by commas, semicolons, spaces
+ * or new lines. Lower-cases and de-duplicates them. `value` is the normalized "a@x, b@y" form
+ * (null when empty); `invalid` lists anything that is not an email address.
+ */
+export function parseReplyTo(raw: unknown): { value: string | null; addresses: string[]; invalid: string[] } {
+  const addresses = uniqueEmails(String(raw ?? '').toLowerCase());
+  const invalid = addresses.filter(e => !isValidEmail(e));
+  return { value: addresses.length ? addresses.join(', ') : null, addresses, invalid };
+}
+
 /** Case-insensitive, de-duplicated union of one or more email-list strings (first spelling wins). */
 export function uniqueEmails(...lists: unknown[]): string[] {
   const seen = new Set<string>();

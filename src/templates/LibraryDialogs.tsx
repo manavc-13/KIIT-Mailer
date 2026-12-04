@@ -1,4 +1,4 @@
-// Dialogs used by the template library: rename/category, share (admin), delete, import.
+// Dialogs used by the template library: rename/category, delete, import.
 import { useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, CheckCircle2, Loader2, Search } from 'lucide-react';
@@ -17,8 +17,8 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import type { SaveTemplateRequest, Template, TemplateSummary, TemplateVisibility } from '../../shared/types';
-import { categoriesOf, fetchTemplate, primeTemplate, themeLabel, useAdminUsers, useTemplates } from './hooks';
+import type { SaveTemplateRequest, Template, TemplateSummary } from '../../shared/types';
+import { categoriesOf, fetchTemplate, primeTemplate, themeLabel, useTemplates } from './hooks';
 import { NameCategoryFields } from './fields';
 import { chunk, LEGACY_STORAGE_KEY, templateToRequest, type ImportFormat } from './importExport';
 
@@ -96,136 +96,6 @@ export function RenameDialog({ target, onOpenChange }: {
   );
 }
 
-// ------------------------------------------------------------------ share (admin)
-
-export function ShareDialog({ target, onOpenChange }: {
-  target: TemplateSummary | null; onOpenChange: (open: boolean) => void;
-}) {
-  const qc = useQueryClient();
-  const open = !!target;
-  const users = useAdminUsers(open);
-  const [visibility, setVisibility] = useState<TemplateVisibility>('private');
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [filter, setFilter] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!target) return;
-    let cancelled = false;
-    setVisibility(target.visibility); setSelected(new Set()); setFilter(''); setError(null); setSaving(false);
-    setLoading(true);
-    fetchTemplate(qc, target)
-      .then(full => { if (!cancelled) setSelected(new Set(full.sharedUserIds)); })
-      .catch(err => { if (!cancelled) setError(errorMessage(err)); })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [target, qc]);
-
-  const candidates = useMemo(() => {
-    const q = filter.trim().toLowerCase();
-    return (users.data ?? [])
-      .filter(u => u.id !== target?.ownerId)
-      .filter(u => !q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q))
-      .sort((a, b) => Number(selected.has(b.id)) - Number(selected.has(a.id)) || a.name.localeCompare(b.name));
-    // `selected` deliberately excluded: re-sorting while ticking boxes would move rows under the pointer.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [users.data, filter, target?.ownerId]);
-
-  function toggle(id: string, on: boolean) {
-    setSelected(prev => { const n = new Set(prev); if (on) n.add(id); else n.delete(id); return n; });
-  }
-
-  async function save() {
-    if (!target) return;
-    if (visibility === 'shared_users' && selected.size === 0) { setError('Choose at least one person to share with.'); return; }
-    setSaving(true); setError(null);
-    try {
-      const { template } = await api.put<{ template: Template }>(`/templates/${target.id}/share`, {
-        visibility, userIds: visibility === 'shared_users' ? [...selected] : [],
-      });
-      primeTemplate(qc, template);
-      await qc.invalidateQueries({ queryKey: ['templates'] });
-      toast.success(
-        visibility === 'private' ? `"${target.name}" is now private`
-          : visibility === 'shared_all' ? `"${target.name}" is shared with everyone`
-            : `"${target.name}" is shared with ${selected.size} ${selected.size === 1 ? 'person' : 'people'}`,
-      );
-      onOpenChange(false);
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={o => !saving && onOpenChange(o)}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle className="font-serif text-xl">Share “{target?.name}”</DialogTitle>
-          <DialogDescription>
-            People it is shared with can use and duplicate it, but only the owner ({target?.isOwner ? 'you' : target?.ownerName}) can edit it.
-          </DialogDescription>
-        </DialogHeader>
-
-        <RadioGroup value={visibility} onValueChange={v => setVisibility(v as TemplateVisibility)} className="gap-2">
-          <Label className={optionClass}>
-            <RadioGroupItem value="private" className="mt-0.5" />
-            <span><span className="block font-medium">Private</span><span className="block text-xs text-muted-foreground">Only the owner can see it.</span></span>
-          </Label>
-          <Label className={optionClass}>
-            <RadioGroupItem value="shared_all" className="mt-0.5" />
-            <span><span className="block font-medium">Everyone</span><span className="block text-xs text-muted-foreground">Every KIIT Mailer user sees it under “Shared with me”.</span></span>
-          </Label>
-          <Label className={optionClass}>
-            <RadioGroupItem value="shared_users" className="mt-0.5" />
-            <span><span className="block font-medium">Specific people</span><span className="block text-xs text-muted-foreground">Only the people you choose below.</span></span>
-          </Label>
-        </RadioGroup>
-
-        {visibility === 'shared_users' && (
-          <div className="grid gap-2">
-            <div className="flex items-center justify-between">
-              <Label htmlFor="share-filter">People</Label>
-              <span className="text-xs text-muted-foreground">{selected.size} selected</span>
-            </div>
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input id="share-filter" value={filter} onChange={e => setFilter(e.target.value)} placeholder="Search by name or email" className="pl-8" />
-            </div>
-            <div className="max-h-60 overflow-y-auto rounded-md border" role="group" aria-label="People to share with">
-              {users.isLoading || loading ? (
-                <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" />Loading…</div>
-              ) : users.isError ? (
-                <p className="p-4 text-sm text-destructive">Could not load users: {errorMessage(users.error)}</p>
-              ) : candidates.length === 0 ? (
-                <p className="p-4 text-sm text-muted-foreground">{filter ? 'No one matches.' : 'There are no other users yet.'}</p>
-              ) : candidates.map(u => (
-                <label key={u.id} className="flex cursor-pointer items-center gap-3 border-b px-3 py-2 last:border-b-0 hover:bg-muted/60">
-                  <Checkbox checked={selected.has(u.id)} onCheckedChange={v => toggle(u.id, v === true)} aria-label={`Share with ${u.name}`} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">{u.name}{u.disabled && <span className="ml-1.5 text-xs font-normal text-muted-foreground">(disabled)</span>}</span>
-                    <span className="block truncate text-xs text-muted-foreground">{u.email}</span>
-                  </span>
-                  {u.role === 'admin' && <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Admin</span>}
-                </label>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <ErrorAlert message={error} />
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>Cancel</Button>
-          <Button onClick={save} disabled={saving || loading}>{saving && <Loader2 className="animate-spin" />}Save sharing</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 // ------------------------------------------------------------------ delete
 
 export function DeleteDialog({ target, onOpenChange }: {
@@ -250,8 +120,6 @@ export function DeleteDialog({ target, onOpenChange }: {
     }
   }
 
-  const sharedNote = target && target.visibility !== 'private'
-    ? ' It is shared, so it will also disappear for everyone it is shared with.' : '';
   return (
     <AlertDialog open={!!target} onOpenChange={o => !busy && onOpenChange(o)}>
       <AlertDialogContent>
@@ -259,7 +127,7 @@ export function DeleteDialog({ target, onOpenChange }: {
           <AlertDialogTitle className="font-serif">Delete “{target?.name}”?</AlertDialogTitle>
           <AlertDialogDescription>
             {target && !target.isOwner ? `This template belongs to ${target.ownerName}. ` : ''}
-            This cannot be undone.{sharedNote} Past mail sent with it is not affected.
+            Everyone can see this template, so it will disappear for all users. This cannot be undone. Past mail sent with it is not affected.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
