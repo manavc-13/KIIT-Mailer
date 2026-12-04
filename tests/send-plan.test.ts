@@ -77,12 +77,37 @@ describe('planBroadcast (BCC chunking)', () => {
     expect(p.messages).toHaveLength(1);
     expect(parseEmailList(p.messages[0].bcc).sort()).toEqual(['a@x.com', 'b@x.com', 'c@x.com']);
   });
-  it('global CC goes on the first message only and shares its 90 budget', () => {
+  it('puts the common CC on EVERY message of the broadcast', () => {
     const p = planBroadcast(many(200), 'iqac@kiit.ac.in', { globalCc: 'dean@kiit.ac.in, vc@kiit.ac.in' });
-    expect(p.messages[0].cc).toBe('dean@kiit.ac.in, vc@kiit.ac.in');
-    expect(parseEmailList(p.messages[0].bcc).length + 2).toBeLessThanOrEqual(90);
-    expect(p.messages.slice(1).every(m => m.cc === null)).toBe(true);
-    expect(p.messages.flatMap(m => parseEmailList(m.bcc))).toHaveLength(200);
+    expect(p.messages.length).toBeGreaterThan(1);
+    for (const m of p.messages) {
+      expect(m.cc).toBe('dean@kiit.ac.in, vc@kiit.ac.in');
+      expect(m.recipientCount).toBeLessThanOrEqual(100); // To + CC + BCC within Gmail's limit
+    }
+    expect(p.messages.flatMap(m => parseEmailList(m.bcc))).toHaveLength(200); // each BCC address exactly once
+    expect(new Set(p.messages.flatMap(m => parseEmailList(m.bcc))).size).toBe(200);
+    expect(p.error).toBeUndefined();
+  });
+  it('shrinks the BCC groups when there are many CC addresses, never exceeding 100 per message', () => {
+    const cc = Array.from({ length: 30 }, (_, i) => `cc${i}@kiit.ac.in`).join(', ');
+    const p = planBroadcast(many(300), 'iqac@kiit.ac.in', { globalCc: cc });
+    for (const m of p.messages) {
+      expect(parseEmailList(m.cc)).toHaveLength(30);
+      expect(parseEmailList(m.bcc).length).toBeLessThanOrEqual(69); // 100 - 1 (To) - 30 (CC)
+      expect(m.recipientCount).toBeLessThanOrEqual(100);
+    }
+    expect(p.messages).toHaveLength(Math.ceil(300 / 69));
+  });
+  it('refuses a broadcast whose CC alone would nearly fill every message', () => {
+    const cc = Array.from({ length: 95 }, (_, i) => `cc${i}@kiit.ac.in`).join(', ');
+    const p = planBroadcast(many(10), 'iqac@kiit.ac.in', { globalCc: cc });
+    expect(p.messages).toHaveLength(0);
+    expect(p.error).toMatch(/at most 89 CC addresses/);
+  });
+  it('a CC-only broadcast is one message', () => {
+    const p = planBroadcast([], 'iqac@kiit.ac.in', { globalCc: 'dean@kiit.ac.in' });
+    expect(p.messages).toHaveLength(1);
+    expect(p.messages[0].cc).toBe('dean@kiit.ac.in');
   });
   it('removes suppressed addresses', () => {
     const p = planBroadcast(many(5), 'iqac@kiit.ac.in', { suppressed: new Set(['user1@ext.com']) });

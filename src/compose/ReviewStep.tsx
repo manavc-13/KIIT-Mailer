@@ -80,7 +80,11 @@ export function ReviewStep({ onGoTo }: { onGoTo: (step: ComposeStep) => void }) 
             </SummaryRow>
             <SummaryRow label="Messages">
               {model.build.messageCount.toLocaleString()}
-              {mode === 'bcc_broadcast' && model.build.messageCount > 0 && <span className="text-muted-foreground"> (up to 90 BCC each)</span>}
+              {mode === 'bcc_broadcast' && model.build.messageCount > 0 && (
+                <span className="text-muted-foreground">
+                  {' '}(up to {model.build.bccPerMessage ?? 90} BCC each{(model.build.ccPerMessage ?? 0) > 0 ? `, CC on every message` : ''})
+                </span>
+              )}
             </SummaryRow>
             <SummaryRow label="Copies">{model.build.ccTotal.toLocaleString()} CC · {model.build.bccTotal.toLocaleString()} BCC</SummaryRow>
             <SummaryRow label="Attachments">

@@ -8,7 +8,7 @@
 import type { JobMode, JobRecipient } from './types.js';
 import {
   parseEmailList, invalidEmails, uniqueEmails, isValidEmail, hasValidEmailList, substitute,
-  normalizeEmailList, MAX_RECIPIENTS_PER_MESSAGE,
+  normalizeEmailList, MAX_RECIPIENTS_PER_MESSAGE, broadcastBccPerMessage,
 } from './text.js';
 
 export type RecipientRole = 'email' | 'name' | 'cc' | 'bcc';
@@ -223,6 +223,9 @@ export interface BuildJobRecipientsResult {
   /** Total CC / BCC copies across all messages. */
   ccTotal: number;
   bccTotal: number;
+  /** BCC broadcast only: BCC addresses per message, and common CC addresses copied on every message. */
+  bccPerMessage?: number;
+  ccPerMessage?: number;
   /** To + CC + BCC across all messages: what Gmail counts against the daily quota. */
   quotaCost: number;
   /** Email cells that were not valid addresses (these rows are skipped). */
@@ -288,10 +291,13 @@ export function buildJobRecipients(input: BuildJobRecipientsInput): BuildJobReci
       if (!isValidEmail(e)) { invalidCopies.add(e); return false; }
       return !lower.has(e.toLowerCase()) && !ccLower.has(e.toLowerCase());
     });
-    const messageCount = bccMessageCount(addresses.length);
-    // Each chunk: To = the sender itself (1) + global CC + global BCC + its share of the list.
+    // Same rule as the server (server/lib/send/plan.ts planBroadcast): global BCC joins the list
+    // once; the common CC goes on every message; groups shrink so To + CC + BCC <= 100.
+    const bccCount = addresses.length + gBcc.length;
+    const bccPerMessage = broadcastBccPerMessage(gCc.length);
+    const messageCount = bccCount ? bccMessageCount(bccCount, bccPerMessage) : (gCc.length ? 1 : 0);
     const ccTotal = messageCount * gCc.length;
-    const bccTotal = addresses.length + messageCount * gBcc.length;
+    const bccTotal = bccCount;
     return {
       ...base,
       recipients: addresses.map(to => ({ to })),
@@ -302,6 +308,8 @@ export function buildJobRecipients(input: BuildJobRecipientsInput): BuildJobReci
       quotaCost: messageCount + ccTotal + bccTotal,
       invalidCopies: [...invalidCopies],
       ignoredRowCopies: !!ignoredRowCopies,
+      bccPerMessage,
+      ccPerMessage: gCc.length,
     };
   }
 

@@ -180,5 +180,22 @@ export function encodedSize(rawBytes: number): number {
 
 /** Gmail clips message HTML above ~102 KB ("[Message clipped] View entire message"). */
 export const GMAIL_CLIP_BYTES = 102 * 1024;
-/** Gmail SMTP accepts at most 100 recipients per message; stay under it. */
+/**
+ * Gmail (Google Workspace) accepts at most 100 recipients per message (To + CC + BCC together)
+ * when mail is sent over SMTP, as this app does. Larger lists must be split into several messages.
+ */
+export const GMAIL_MAX_RECIPIENTS_PER_MESSAGE = 100;
+/** BCC addresses per message in a broadcast, with a safety margin under Gmail's cap. */
 export const MAX_RECIPIENTS_PER_MESSAGE = 90;
+/** A broadcast always keeps room for at least this many BCC addresses per message. */
+export const MIN_BCC_PER_MESSAGE = 10;
+/** Most common-CC addresses a BCC broadcast can carry (CC goes on every message). */
+export const MAX_BROADCAST_CC = GMAIL_MAX_RECIPIENTS_PER_MESSAGE - 1 - MIN_BCC_PER_MESSAGE;
+
+/**
+ * BCC addresses per message in a broadcast that also carries `ccCount` common CC addresses.
+ * Every message is To: the sender (1) + all CC + its BCC group, kept within Gmail's 100.
+ */
+export function broadcastBccPerMessage(ccCount: number): number {
+  return Math.max(MIN_BCC_PER_MESSAGE, Math.min(MAX_RECIPIENTS_PER_MESSAGE, GMAIL_MAX_RECIPIENTS_PER_MESSAGE - 1 - Math.max(0, ccCount)));
+}

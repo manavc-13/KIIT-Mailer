@@ -3,6 +3,7 @@
 import type { JobRecipient } from '../../../shared/types.js';
 import {
   substitute, parseEmailList, uniqueEmails, isValidEmail, isKiitEmail, MAX_RECIPIENTS_PER_MESSAGE,
+  MAX_BROADCAST_CC, broadcastBccPerMessage,
 } from '../../../shared/text.js';
 
 export interface PlannedMessage {
@@ -21,6 +22,8 @@ export interface PlanResult {
   emptyRows: number[];
   duplicatesRemoved: number;
   suppressedAddresses: string[];
+  /** A problem that stops the whole job (plain English), e.g. too many CC addresses for a broadcast. */
+  error?: string;
 }
 
 const lc = (s: string) => s.trim().toLowerCase();
@@ -103,16 +106,17 @@ export function chunk<T>(list: T[], size: number): T[][] {
 
 /**
  * BCC broadcast: every address from the entries (to/cc/bcc) plus global BCC, deduped,
- * minus the sender's own address and suppressed addresses, chunked into BCC groups of
- * at most `chunkSize` (90) with To = the sender. Global CC (if any) goes on the first
- * message only, so CC'd people get one copy. Only global placeholders apply (row = {}).
+ * minus the sender's own address and suppressed addresses, split into BCC groups with
+ * To = the sender. Gmail accepts at most 100 recipients per message, which is why a long
+ * list becomes several messages. The common CC goes on EVERY message (so everyone CC'd is
+ * copied on each group's email), and each group is sized so To + CC + BCC stays within 100.
+ * Only global placeholders apply (row = {}).
  */
 export function planBroadcast(
   recipients: JobRecipient[], senderEmail: string,
   opts: { globalCc?: string | null; globalBcc?: string | null; suppressed?: Set<string>; chunkSize?: number } = {},
 ): PlanResult {
   const suppressed = opts.suppressed ?? new Set<string>();
-  const size = Math.max(1, Math.min(opts.chunkSize ?? MAX_RECIPIENTS_PER_MESSAGE, MAX_RECIPIENTS_PER_MESSAGE));
   const self = lc(senderEmail);
   const all = uniqueEmails(...recipients.flatMap(r => [r.to, r.cc, r.bcc]), opts.globalBcc);
   const cc = uniqueEmails(opts.globalCc).filter(e => lc(e) !== self);
@@ -122,19 +126,18 @@ export function planBroadcast(
   const before = all.filter(e => lc(e) !== self && !ccSet.has(lc(e)));
   const bccAll = dropSuppressed(before, suppressed, removed);
   const ccF = dropSuppressed(cc, suppressed, removed);
-  // CC addresses share the first message's copy budget, so CC + BCC <= size everywhere.
-  const firstSize = Math.max(1, size - ccF.length);
-  const groups: string[][] = [];
-  if (bccAll.length) {
-    groups.push(bccAll.slice(0, firstSize));
-    groups.push(...chunk(bccAll.slice(firstSize), size));
-  } else if (ccF.length) {
-    groups.push([]);
+  if (ccF.length > MAX_BROADCAST_CC) {
+    return {
+      messages: [], invalid: invalidOut, emptyRows: [], duplicatesRemoved: 0, suppressedAddresses: [...removed],
+      error: `A BCC broadcast can have at most ${MAX_BROADCAST_CC} CC addresses, because the CC goes on every message and Gmail allows 100 recipients per message. This one has ${ccF.length}. Move some of them to BCC.`,
+    };
   }
-  const messages: PlannedMessage[] = groups.map((g, i) => {
-    const c = i === 0 ? ccF : [];
-    return { to: senderEmail, cc: join(c), bcc: join(g), recipientCount: 1 + c.length + g.length, rowData: {} };
-  });
+  // Each message: To (sender) + every CC + its BCC group <= Gmail's 100.
+  const size = Math.min(opts.chunkSize ?? MAX_RECIPIENTS_PER_MESSAGE, broadcastBccPerMessage(ccF.length));
+  const groups: string[][] = bccAll.length ? chunk(bccAll, Math.max(1, size)) : ccF.length ? [[]] : [];
+  const messages: PlannedMessage[] = groups.map(g => (
+    { to: senderEmail, cc: join(ccF), bcc: join(g), recipientCount: 1 + ccF.length + g.length, rowData: {} }
+  ));
   return { messages, invalid: invalidOut, emptyRows: [], duplicatesRemoved: 0, suppressedAddresses: [...removed] };
 }
 

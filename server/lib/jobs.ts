@@ -234,6 +234,7 @@ export async function createJob(c: Context<AppEnv>, user: UserRow, req: CreateJo
     plan = planPersonal(req.recipients, { globalCc: req.globalCc, globalBcc: req.globalBcc, dedupe: req.dedupe, suppressed });
   }
 
+  if (plan.error) throw badRequest(plan.error);
   if (plan.invalid.length) {
     throw badRequest(`${fmt(plan.invalid.length)} email address${plan.invalid.length > 1 ? 'es are' : ' is'} not valid: ${listPreview(plan.invalid)}. Fix ${plan.invalid.length > 1 ? 'them' : 'it'} and try again.`, { invalid: plan.invalid.slice(0, 50) });
   }

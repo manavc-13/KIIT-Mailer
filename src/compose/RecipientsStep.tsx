@@ -529,7 +529,7 @@ function SendingModeSection({ model }: { model: RecipientModel }) {
     },
     {
       value: 'bcc_broadcast', icon: Users, title: 'One email, everyone in BCC',
-      body: `One message to the whole list; recipients can't see each other. Sent in groups of ${MAX_RECIPIENTS_PER_MESSAGE} because Gmail limits recipients per message. Only global placeholders work.`,
+      body: `One message to the whole list; recipients can't see each other. Gmail allows 100 recipients per message, so a long list is sent in groups of up to ${MAX_RECIPIENTS_PER_MESSAGE}. Anyone in CC is copied on every group. Only global placeholders work.`,
     },
   ];
   return (
@@ -564,7 +564,8 @@ function SendingModeSection({ model }: { model: RecipientModel }) {
 
       {mode === 'bcc_broadcast' && model.build.recipientCount > 0 && (
         <p className="mt-3 text-sm text-muted-foreground">
-          {pluralize(model.build.recipientCount, 'address', 'addresses')} → {pluralize(model.build.messageCount, 'message')}. Each message is addressed To your sender account.
+          {pluralize(model.build.recipientCount, 'address', 'addresses')} → {pluralize(model.build.messageCount, 'message')} of up to {model.build.bccPerMessage ?? MAX_RECIPIENTS_PER_MESSAGE} BCC. Each message is addressed To your sender account
+          {(model.build.ccPerMessage ?? 0) > 0 && <>, and everyone in CC ({model.build.ccPerMessage}) is copied on {model.build.messageCount > 1 ? `all ${model.build.messageCount}` : 'it'}</>}.
           {model.build.ignoredRowCopies && ' Per-row CC/BCC columns are ignored in this mode.'}
         </p>
       )}

@@ -124,12 +124,14 @@ describe('buildJobRecipients: bcc_broadcast', () => {
     expect(r.recipients[0]).toEqual({ to: 'u0@x.com' });
     expect(r.recipients.every(x => !x.data && !x.cc)).toBe(true);
     expect(r.droppedDuplicates).toBe(15);
-    expect(r.messageCount).toBe(3); // 90 + 90 + 5
+    expect(r.messageCount).toBe(3); // 186 BCC (185 + global BCC once) -> 90 + 90 + 6
     expect(r.ignoredRowCopies).toBe(true);
-    // global CC minus list members applies to every chunk
+    // the common CC (minus list members) is copied on every message; global BCC joins the list once
+    expect(r.ccPerMessage).toBe(1);
+    expect(r.bccPerMessage).toBe(90);
     expect(r.ccTotal).toBe(3);
-    expect(r.bccTotal).toBe(185 + 3);
-    expect(r.quotaCost).toBe(3 + 3 + 188);
+    expect(r.bccTotal).toBe(185 + 1);
+    expect(r.quotaCost).toBe(3 + 3 + 186);
   });
   it('bccMessageCount and chunk respect the 90-per-message cap', () => {
     expect(bccMessageCount(0)).toBe(0);
